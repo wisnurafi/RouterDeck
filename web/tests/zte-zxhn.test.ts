@@ -200,10 +200,16 @@ test("policy write preserves untouched SSIDs, rule writes match the wire shape",
 test("detectShellCrypto reads commConf, markers and plaintext shells", () => {
   const shell = `<script>var commConf = JSON.parse('{"getEncode":true,"setEncode":true,"IntegCheck":true}');</script>`;
   assert.equal(detectShellCrypto(shell)?.integCheck, true);
+  assert.equal(detectShellCrypto(shell)?.explicit, true);
   const plain = `<script>var commConf = JSON.parse('{"getEncode":false,"setEncode":false,"IntegCheck":false}');</script>`;
   assert.equal(detectShellCrypto(plain)?.integCheck, false);
+  assert.equal(detectShellCrypto(plain)?.explicit, true);
   assert.equal(detectShellCrypto("<script>asyEncode(x)</script>")?.integCheck, true);
-  assert.equal(detectShellCrypto('<script>var _sessionTOKEN = "t";</script>')?.integCheck, false);
+  // A menuView page without commConf only looks plaintext; that guess must
+  // never override a protected shell, so it is not explicit.
+  const menuView = detectShellCrypto('<script>var _sessionTOKEN = "t";</script>');
+  assert.equal(menuView?.integCheck, false);
+  assert.equal(menuView?.explicit, undefined);
   assert.equal(detectShellCrypto(`<ajax_response_xml_root>${ok}</ajax_response_xml_root>`), undefined);
 });
 

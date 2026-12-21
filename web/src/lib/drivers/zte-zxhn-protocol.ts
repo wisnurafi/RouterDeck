@@ -358,6 +358,8 @@ export function encodeFormBody(fields: readonly FormField[]): string {
 export interface ShellCrypto {
   integCheck: boolean;
   rsaPem?: string;
+  /** True only when commConf itself stated the flag, not inferred. */
+  explicit?: boolean;
 }
 
 /** The RSA public key embedded in the shell page JS, if it carries one. */
@@ -384,7 +386,7 @@ export function detectShellCrypto(body: string): ShellCrypto | undefined {
   if (commConf) {
     try {
       const flags = JSON.parse(commConf) as Record<string, unknown>;
-      return { integCheck: flags.IntegCheck !== false, rsaPem };
+      return { integCheck: flags.IntegCheck !== false, rsaPem, explicit: true };
     } catch {
       return { integCheck: true, rsaPem };
     }

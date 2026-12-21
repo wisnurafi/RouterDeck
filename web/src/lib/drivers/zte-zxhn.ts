@@ -142,7 +142,11 @@ class ZteZxhnDriver implements RouterDriver {
     // downgrade what an authenticated shell already established.
     const crypto = probeModel(res.body) ? undefined : detectShellCrypto(res.body);
     if (crypto) {
-      this.integCheck = crypto.integCheck;
+      // A menuView page without commConf looks plaintext even on protected
+      // firmware, so only an explicit commConf may turn IntegCheck off.
+      // Inferring "off" here once sent a block POST without its Check
+      // header and the router answered 400.
+      if (crypto.integCheck || crypto.explicit) this.integCheck = crypto.integCheck;
       this.rsaPem = crypto.rsaPem ?? this.rsaPem;
     }
     return res.body;
