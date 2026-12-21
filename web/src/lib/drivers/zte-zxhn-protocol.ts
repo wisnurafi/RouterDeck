@@ -145,6 +145,58 @@ export async function decodeEncodedField(raw: string, tmpToken: string): Promise
   }
 }
 
+/** Random decimal digits, matching the firmware JS randomNum(16). */
+export function randomDigitString(length: number): string {
+  let out = "";
+  while (out.length < length) {
+    for (const b of crypto.getRandomValues(new Uint8Array(length))) {
+      if (b < 250 && out.length < length) out += String(b % 10);
+    }
+  }
+  return out;
+}
+
+/**
+ * Encrypts a setEncode field: AES-256-CBC, zero padding,
+ * key = SHA256(cryptoKey), iv = SHA256(cryptoIv)[0..16]. The key and IV
+ * seeds travel in the RSA-wrapped `encode` form field.
+ *
+ * WebCrypto only encrypts with PKCS#7 padding, so CBC is chained by hand:
+ * encrypting one block with a zero IV appends a padding block, and the
+ * first block out is exactly the CBC block wanted.
+ */
+export async function encodeEncodedField(
+  value: string,
+  cryptoKey: string,
+  cryptoIv: string,
+): Promise<string> {
+  if (!value) return "";
+  const plain = new TextEncoder().encode(value);
+  const paddedLength = Math.max(16, Math.ceil(plain.length / 16) * 16);
+  const padded = new Uint8Array(paddedLength);
+  padded.set(plain);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    (await sha256Bytes(cryptoKey)) as BufferSource,
+    "AES-CBC",
+    false,
+    ["encrypt"],
+  );
+  let previous: Uint8Array = (await sha256Bytes(cryptoIv)).slice(0, 16);
+  const cipher = new Uint8Array(paddedLength);
+  for (let offset = 0; offset < paddedLength; offset += 16) {
+    const block = Uint8Array.from(padded.slice(offset, offset + 16), (b, i) => b ^ previous[i]);
+    const encrypted = new Uint8Array(
+      await crypto.subtle.encrypt({ name: "AES-CBC", iv: new Uint8Array(16) }, key, block as BufferSource),
+    );
+    previous = encrypted.slice(0, 16);
+    cipher.set(previous, offset);
+  }
+  let bin = "";
+  for (const b of cipher) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
 export function clean(value?: string): string | undefined {
   const v = value?.trim();
   if (!v || v === "NULL" || v === "0.0.0.0" || v === "::") return undefined;
@@ -221,13 +273,34 @@ function securityLabel(fields: Fields): string {
   return fields.BeaconType ?? "Open (no password)";
 }
 
-export async function parseWifiNetworks(body: string, tmpToken?: string): Promise<WifiNetwork[]> {
-  const encoded = encodedFields(body).has("KeyPassphrase");
+/** True for WPA-family PSK networks; open and WEP write differently. */
+export function isPskBeacon(beaconType?: string): boolean {
+  return !!beaconType && !/^(none|open|basic|wep)$/i.test(beaconType.trim());
+}
+
+export interface MainWifiConfig {
+  id: string;
+  band: Band;
+  /** Raw OBJ_WLANAP_ID fields, preserved verbatim on write. */
+  fields: Fields;
+  pskId: string;
+  rawPassword?: string;
+  /** The XML marked KeyPassphrase as getEncode-protected. */
+  passwordEncoded: boolean;
+}
+
+/**
+ * The main SSID config per band from wlan_wlansssidconf_lua.lua. AP1/AP5
+ * are the main networks; the other slots are extra/guest SSIDs, which
+ * RouterDeck handles separately later. Falls back to the first AP on the
+ * radio if a firmware numbers them differently.
+ */
+export function parseMainWifiConfigs(body: string): MainWifiConfig[] {
   const radios = new Map(xmlInstances(body, "OBJ_WLANSETTING_ID").map((f) => [f._InstID, f]));
-  const pskByAp = new Map<string, string>();
+  const pskByAp = new Map<string, { id: string; raw?: string }>();
   for (const f of xmlInstances(body, "OBJ_WLANPSK_ID")) {
     const apId = (f._InstID ?? "").replace(/\.PSK\d+$/i, "");
-    if (apId && f.KeyPassphrase) pskByAp.set(apId, f.KeyPassphrase);
+    if (apId && f._InstID) pskByAp.set(apId, { id: f._InstID, raw: f.KeyPassphrase || undefined });
   }
 
   const apsByBand = new Map<Band, Fields[]>();
@@ -236,43 +309,63 @@ export async function parseWifiNetworks(body: string, tmpToken?: string): Promis
     const band: Band = radio?.Band === "5GHz" || f.WLANViewName === "DEV.WIFI.RD2" ? "5GHz" : "2.4GHz";
     apsByBand.set(band, [...(apsByBand.get(band) ?? []), f]);
   }
-  // AP1/AP5 are the main networks; the other slots are extra/guest SSIDs,
-  // which RouterDeck handles separately later. Fall back to the first AP
-  // on the radio if a firmware numbers them differently.
-  const mainByBand = new Map<Band, Fields>();
-  for (const [band, aps] of apsByBand) {
-    const canonical = band === "5GHz" ? "DEV.WIFI.AP5" : "DEV.WIFI.AP1";
-    mainByBand.set(band, aps.find((f) => f._InstID === canonical) ?? aps[0]);
-  }
 
-  const networks: WifiNetwork[] = [];
+  const passwordEncoded = encodedFields(body).has("KeyPassphrase");
+  const configs: MainWifiConfig[] = [];
   for (const band of ["2.4GHz", "5GHz"] as Band[]) {
-    const f = mainByBand.get(band);
-    if (!f) continue;
-    const rawPassword = pskByAp.get(f._InstID ?? "");
-    let password: string | undefined;
-    if (rawPassword && !/^(none|open|basic|wep)$/i.test(f.BeaconType ?? "")) {
-      if (!encoded) {
-        password = rawPassword;
-      } else {
-        // Encoded fields are AES ciphertext on current firmware and plain
-        // base64 on older builds. Never surface the ciphertext itself.
-        if (tmpToken) password = await decodeEncodedField(rawPassword, tmpToken);
-        if (!password) {
-          const decoded = base64ToBytes(rawPassword);
-          password = decoded ? printableText(decoded) : undefined;
-        }
-      }
-    }
-    networks.push({
-      id: f._InstID ?? band,
+    const aps = apsByBand.get(band);
+    if (!aps?.length) continue;
+    const canonical = band === "5GHz" ? "DEV.WIFI.AP5" : "DEV.WIFI.AP1";
+    const f = aps.find((ap) => ap._InstID === canonical) ?? aps[0];
+    const id = f._InstID ?? band;
+    const psk = pskByAp.get(id);
+    configs.push({
+      id,
       band,
+      fields: f,
+      pskId: psk?.id ?? `${id}.PSK1`,
+      rawPassword: psk?.raw,
+      passwordEncoded,
+    });
+  }
+  return configs;
+}
+
+/** Decodes a stored KeyPassphrase; never returns the ciphertext itself. */
+export async function decodeWifiPassword(
+  config: MainWifiConfig,
+  tmpToken?: string,
+): Promise<string | undefined> {
+  const raw = config.rawPassword;
+  if (!raw || !isPskBeacon(config.fields.BeaconType)) return undefined;
+  if (!config.passwordEncoded) return raw;
+  // Encoded fields are AES ciphertext on current firmware and plain
+  // base64 on older builds.
+  if (tmpToken) {
+    const decoded = await decodeEncodedField(raw, tmpToken);
+    if (decoded) return decoded;
+  }
+  const bytes = base64ToBytes(raw);
+  return bytes ? printableText(bytes) : undefined;
+}
+
+export async function parseWifiNetworks(body: string, tmpToken?: string): Promise<WifiNetwork[]> {
+  const radios = new Map(xmlInstances(body, "OBJ_WLANSETTING_ID").map((f) => [f._InstID, f]));
+  const networks: WifiNetwork[] = [];
+  for (const config of parseMainWifiConfigs(body)) {
+    const f = config.fields;
+    const editable = isPskBeacon(f.BeaconType);
+    networks.push({
+      id: config.id,
+      band: config.band,
       enabled: f.Enable === "1" && radios.get(f.WLANViewName ?? "")?.RadioStatus !== "0",
       ssid: f.ESSID ?? "",
-      password,
+      password: await decodeWifiPassword(config, tmpToken),
       security: securityLabel(f),
       hidden: f.ESSIDHideEnable === "1",
-      editable: { ssid: false, password: false, enabled: false },
+      // SSID/password writes are proven for PSK networks; the radio
+      // on/off toggle is a separate write that does not exist yet.
+      editable: { ssid: editable, password: editable, enabled: false },
     });
   }
   return networks;
@@ -357,6 +450,8 @@ export function encodeFormBody(fields: readonly FormField[]): string {
 
 export interface ShellCrypto {
   integCheck: boolean;
+  /** commConf setEncode, when the shell stated it. */
+  setEncode?: boolean;
   rsaPem?: string;
   /** True only when commConf itself stated the flag, not inferred. */
   explicit?: boolean;
@@ -386,7 +481,12 @@ export function detectShellCrypto(body: string): ShellCrypto | undefined {
   if (commConf) {
     try {
       const flags = JSON.parse(commConf) as Record<string, unknown>;
-      return { integCheck: flags.IntegCheck !== false, rsaPem, explicit: true };
+      return {
+        integCheck: flags.IntegCheck !== false,
+        setEncode: typeof flags.setEncode === "boolean" ? flags.setEncode : undefined,
+        rsaPem,
+        explicit: true,
+      };
     } catch {
       return { integCheck: true, rsaPem };
     }
@@ -616,4 +716,41 @@ export function buildRuleDeleteFields(id: string): FormField[] {
     ["IF_ACTION", "Delete"],
     ["_InstID", id],
   ];
+}
+
+// ------------------------------------------------------------ Wi-Fi writes
+// SSID/password Apply on wlan_wlansssidconf_lua.lua. The firmware wants
+// the whole PSK config resent, so every field the user did not change is
+// preserved from the current config verbatim: Enable, hidden, BeaconType,
+// auth modes and encrypt types included. Only ESSID and KeyPassphrase
+// carry new values. `passphrase` is already setEncode-encrypted when the
+// firmware asks for it, with `encodeValue` as the RSA-wrapped key seed.
+
+export function buildWifiUpdateFields(
+  config: MainWifiConfig,
+  ssid: string,
+  passphrase: string,
+  encodeValue?: string,
+): FormField[] {
+  const f = config.fields;
+  const fields: FormField[] = [
+    ["IF_ACTION", "Apply"],
+    ["_InstID", config.id],
+    ["_InstID_PSK", config.pskId],
+    ["_PSKCONIG", "Y"],
+    ["_WEPCONIG", "N"],
+    ["Enable", f.Enable ?? "1"],
+    ["ESSID", ssid],
+    ["ESSIDHideEnable", f.ESSIDHideEnable ?? "0"],
+    ["BeaconType", f.BeaconType ?? "11i"],
+    ["WPAAuthMode", f.WPAAuthMode || "PSKAuthentication"],
+    ["11iAuthMode", f["11iAuthMode"] || "PSKAuthentication"],
+    ["WPAEncryptType", f.WPAEncryptType || "AESEncryption"],
+    ["11iEncryptType", f["11iEncryptType"] || "AESEncryption"],
+  ];
+  if (f.VapIsolationEnable !== undefined) fields.push(["VapIsolationEnable", f.VapIsolationEnable]);
+  if (f.MaxUserNum !== undefined) fields.push(["MaxUserNum", f.MaxUserNum]);
+  fields.push(["KeyPassphrase", passphrase]);
+  if (encodeValue) fields.push(["encode", encodeValue]);
+  return fields;
 }

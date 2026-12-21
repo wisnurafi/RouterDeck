@@ -8,8 +8,10 @@ import {
   buildPolicyFields,
   buildRuleDeleteFields,
   buildRuleSaveFields,
+  buildWifiUpdateFields,
   decodeEncodedField,
   detectShellCrypto,
+  encodeEncodedField,
   encodeFormBody,
   extractToken,
   integrityCheckHeader,
@@ -17,10 +19,12 @@ import {
   parseDevices,
   parseMacFilterPolicies,
   parseMacFilterRules,
+  parseMainWifiConfigs,
   parseRouterStatus,
   parseWanStatus,
   parseWifiNetworks,
   probeModel,
+  randomDigitString,
   rsaEncryptBase64,
   sha256Hex,
   xmlErrorValue,
@@ -90,7 +94,7 @@ test("parseDevices merges wired and Wi-Fi, Wi-Fi wins on duplicate MAC", () => {
 
 const SSID_CONF = `<ajax_response_xml_root>${ok}
 <OBJ_WLANAP_ID>
-<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP1</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD1</ParaValue><ParaName>Alias</ParaName><ParaValue>SSID1</ParaValue><ParaName>Enable</ParaName><ParaValue>1</ParaValue><ParaName>ESSID</ParaName><ParaValue>HomeWiFi</ParaValue><ParaName>ESSIDHideEnable</ParaName><ParaValue>0</ParaValue><ParaName>BeaconType</ParaName><ParaValue>11i</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP1</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD1</ParaValue><ParaName>Alias</ParaName><ParaValue>SSID1</ParaValue><ParaName>Enable</ParaName><ParaValue>1</ParaValue><ParaName>ESSID</ParaName><ParaValue>HomeWiFi</ParaValue><ParaName>ESSIDHideEnable</ParaName><ParaValue>0</ParaValue><ParaName>VapIsolationEnable</ParaName><ParaValue>1</ParaValue><ParaName>MaxUserNum</ParaName><ParaValue>24</ParaValue><ParaName>BeaconType</ParaName><ParaValue>11i</ParaValue><ParaName>WPAAuthMode</ParaName><ParaValue>PSKAuthentication</ParaValue><ParaName>11iAuthMode</ParaName><ParaValue>PSKAuthentication</ParaValue><ParaName>WPAEncryptType</ParaName><ParaValue>AESEncryption</ParaValue><ParaName>11iEncryptType</ParaName><ParaValue>AESEncryption</ParaValue></Instance>
 <Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP2</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD1</ParaValue><ParaName>Alias</ParaName><ParaValue>SSID2</ParaValue><ParaName>Enable</ParaName><ParaValue>0</ParaValue><ParaName>ESSID</ParaName><ParaValue>HomeWiFi_Guest</ParaValue><ParaName>ESSIDHideEnable</ParaName><ParaValue>0</ParaValue><ParaName>BeaconType</ParaName><ParaValue>WPAand11i</ParaValue></Instance>
 <Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP5</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD2</ParaValue><ParaName>Alias</ParaName><ParaValue>SSID5</ParaValue><ParaName>Enable</ParaName><ParaValue>1</ParaValue><ParaName>ESSID</ParaName><ParaValue>HomeWiFi_5G</ParaValue><ParaName>ESSIDHideEnable</ParaName><ParaValue>1</ParaValue><ParaName>BeaconType</ParaName><ParaValue>11iandWPA3</ParaValue></Instance>
 </OBJ_WLANAP_ID>
@@ -112,7 +116,7 @@ test("parseWifiNetworks picks the main SSID per band and decodes passwords", asy
   assert.equal(networks[0].ssid, "HomeWiFi");
   assert.equal(networks[0].password, "ExamplePass24G!");
   assert.equal(networks[0].security, "WPA2-Personal");
-  assert.equal(networks[0].editable.ssid, false);
+  assert.deepEqual(networks[0].editable, { ssid: true, password: true, enabled: false });
   assert.equal(networks[1].band, "5GHz");
   assert.equal(networks[1].ssid, "HomeWiFi_5G");
   assert.equal(networks[1].password, "ExamplePass5G!");
@@ -225,4 +229,65 @@ test("RSA PKCS1 v1.5 encryption round-trips and signs the Check header", async (
 
   const body = "IF_ACTION=Apply&_sessionTOKEN=tok";
   assert.equal(decrypt(await integrityCheckHeader(body, pem)), await sha256Hex(body));
+});
+
+test("encodeEncodedField matches the setEncode AES vectors", async () => {
+  // Vectors computed independently with node:crypto AES-256-CBC, zero
+  // padding, key = SHA256(cryptoKey), iv = SHA256(cryptoIv)[0..16].
+  assert.equal(
+    await encodeEncodedField("ExamplePass24G!", "1234567890123456", "6543210987654321"),
+    "T9Y2YTLXcN1+zu2+ZZjp5Q==",
+  );
+  // Longer than one block: CBC chaining must carry across blocks.
+  assert.equal(
+    await encodeEncodedField("A-very-long-wifi-password-12345", "1234567890123456", "6543210987654321"),
+    "ucEQgQUYgb3dWR3iIWNRvz1K7k23EU2tRdpN1NHNitU=",
+  );
+  assert.equal(await encodeEncodedField("", "1234567890123456", "6543210987654321"), "");
+  assert.match(randomDigitString(16), /^\d{16}$/);
+});
+
+test("Wi-Fi update fields preserve the current config, only ESSID/passphrase change", () => {
+  const configs = parseMainWifiConfigs(SSID_CONF);
+  assert.deepEqual(
+    configs.map((c) => [c.id, c.band, c.pskId, c.passwordEncoded]),
+    [
+      ["DEV.WIFI.AP1", "2.4GHz", "DEV.WIFI.AP1.PSK1", true],
+      ["DEV.WIFI.AP5", "5GHz", "DEV.WIFI.AP5.PSK1", true],
+    ],
+  );
+  const fields = buildWifiUpdateFields(configs[0], "NewName", "T9Y2YTLXcN1+zu2+ZZjp5Q==", "ZW5jb2RlZA==");
+  assert.equal(
+    encodeFormBody(fields),
+    "IF_ACTION=Apply&_InstID=DEV.WIFI.AP1&_InstID_PSK=DEV.WIFI.AP1.PSK1" +
+      "&_PSKCONIG=Y&_WEPCONIG=N&Enable=1&ESSID=NewName&ESSIDHideEnable=0" +
+      "&BeaconType=11i&WPAAuthMode=PSKAuthentication&11iAuthMode=PSKAuthentication" +
+      "&WPAEncryptType=AESEncryption&11iEncryptType=AESEncryption" +
+      "&VapIsolationEnable=1&MaxUserNum=24" +
+      "&KeyPassphrase=T9Y2YTLXcN1%2Bzu2%2BZZjp5Q%3D%3D&encode=ZW5jb2RlZA%3D%3D",
+  );
+  // AP5 has no VapIsolation/MaxUserNum/auth fields in the fixture: the
+  // optional pair is omitted, auth/encrypt fall back to PSK/AES, and a
+  // plaintext passphrase carries no encode field.
+  const plain = buildWifiUpdateFields(configs[1], "HomeWiFi_5G", "ExamplePass5G!");
+  const map = new Map(plain);
+  assert.equal(map.get("BeaconType"), "11iandWPA3");
+  assert.equal(map.get("ESSIDHideEnable"), "1");
+  assert.equal(map.get("WPAAuthMode"), "PSKAuthentication");
+  assert.equal(map.has("VapIsolationEnable"), false);
+  assert.equal(map.has("MaxUserNum"), false);
+  assert.equal(map.has("encode"), false);
+});
+
+test("open networks are not editable, setEncode comes from commConf", async () => {
+  const open = SSID_CONF.replace("<ParaValue>11i</ParaValue>", "<ParaValue>None</ParaValue>");
+  const networks = await parseWifiNetworks(open, "st987654321");
+  assert.deepEqual(networks[0].editable, { ssid: false, password: false, enabled: false });
+  assert.equal(networks[0].password, undefined);
+
+  const shell = `<script>var commConf = JSON.parse('{"getEncode":true,"setEncode":true,"IntegCheck":true}');</script>`;
+  assert.equal(detectShellCrypto(shell)?.setEncode, true);
+  const plain = `<script>var commConf = JSON.parse('{"getEncode":false,"setEncode":false,"IntegCheck":false}');</script>`;
+  assert.equal(detectShellCrypto(plain)?.setEncode, false);
+  assert.equal(detectShellCrypto("<script>asyEncode(x)</script>")?.setEncode, undefined);
 });

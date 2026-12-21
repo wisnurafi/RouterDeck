@@ -14,26 +14,34 @@ import {
   buildPolicyFields,
   buildRuleDeleteFields,
   buildRuleSaveFields,
+  buildWifiUpdateFields,
+  decodeWifiPassword,
   decodeXmlText,
   detectShellCrypto,
+  encodeEncodedField,
   encodeFormBody,
   extractToken,
   FALLBACK_RSA_PEM,
   integrityCheckHeader,
+  isPskBeacon,
   mainSsidPolicies,
   normalizeMac,
   parseDevices,
   parseMacFilterPolicies,
   parseMacFilterRules,
+  parseMainWifiConfigs,
   parseRouterStatus,
   parseWanStatus,
   parseWifiNetworks,
   probeModel,
+  randomDigitString,
+  rsaEncryptBase64,
   sha256Hex,
   xmlErrorValue,
   type FormField,
   type MacFilterPolicy,
   type MacFilterRule,
+  type MainWifiConfig,
 } from "./zte-zxhn-protocol";
 
 /**
@@ -49,9 +57,10 @@ import {
  * its menuData XML endpoint answers, otherwise the router replies
  * SessionTimeout. Every read below primes its view first.
  *
- * Reads (overview, devices, Wi-Fi) are proven on a real F679L. The first
- * write is device blocking through the WLAN MAC filter; every other write
- * still reports as unsupported until it has been proven the same way.
+ * Reads (overview, devices, Wi-Fi) are proven on a real F679L, as is
+ * device blocking through the WLAN MAC filter. SSID/password writes use
+ * the same write layer plus setEncode field encryption; every other
+ * write still reports as unsupported until proven the same way.
  *
  * Writes are menuData POSTs. Firmware with IntegCheck wants a Check header
  * signing the exact form body; the shell page advertises that in commConf.
@@ -107,6 +116,7 @@ class ZteZxhnDriver implements RouterDriver {
   private sessionToken?: string;
   private tmpToken?: string;
   private integCheck?: boolean;
+  private setEncode?: boolean;
   private rsaPem?: string;
 
   constructor(private ctx: DriverContext) {}
@@ -154,6 +164,7 @@ class ZteZxhnDriver implements RouterDriver {
       // Inferring "off" here once sent a block POST without its Check
       // header and the router answered 400.
       if (crypto.integCheck || crypto.explicit) this.integCheck = crypto.integCheck;
+      if (crypto.explicit && crypto.setEncode !== undefined) this.setEncode = crypto.setEncode;
       this.rsaPem = crypto.rsaPem ?? this.rsaPem;
     }
     return res.body;
@@ -320,6 +331,7 @@ class ZteZxhnDriver implements RouterDriver {
         this.sessionToken = undefined;
         this.tmpToken = undefined;
         this.integCheck = undefined;
+        this.setEncode = undefined;
         this.rsaPem = undefined;
         await this.ctx.transport.resetSession?.(this.ctx.baseUrl).catch(() => undefined);
       }
@@ -427,17 +439,24 @@ class ZteZxhnDriver implements RouterDriver {
     return this.lock.run(() => this.readDevices());
   }
 
+  /** Main SSID configs plus their decoded view, from one config read. */
+  private async readMainWifi(): Promise<{ configs: MainWifiConfig[]; networks: WifiNetwork[] }> {
+    const body = await this.menuData(VIEW.wlanBasic, DATA.wlanSsidConf);
+    return {
+      configs: parseMainWifiConfigs(body),
+      networks: await parseWifiNetworks(body, this.tmpToken),
+    };
+  }
+
   getWifi(): Promise<WifiNetwork[]> {
-    return this.lock.run(async () => {
-      const body = await this.menuData(VIEW.wlanBasic, DATA.wlanSsidConf);
-      return parseWifiNetworks(body, this.tmpToken);
-    });
+    return this.lock.run(async () => (await this.readMainWifi()).networks);
   }
 
   // ---------------------------------------------------------------- writes
-  // Blocking is implemented through the WLAN MAC filter. The remaining
-  // writes land one at a time, each after proof on real hardware; until
-  // then the UI must hear a clear "not yet".
+  // Blocking goes through the WLAN MAC filter, SSID/password through the
+  // SSID config Apply. The remaining writes land one at a time, each
+  // after proof on real hardware; until then the UI must hear a clear
+  // "not yet".
 
   private unsupported(what: string): Promise<never> {
     return Promise.reject(
@@ -507,8 +526,116 @@ class ZteZxhnDriver implements RouterDriver {
     });
   }
 
-  updateWifi(_id: string, _patch: WifiPatch): Promise<void> {
-    return this.unsupported("Changing Wi-Fi settings");
+  updateWifi(id: string, patch: WifiPatch): Promise<void> {
+    if (patch.enabled !== undefined) return this.unsupported("Turning Wi-Fi on or off");
+    const ssid = patch.ssid?.trim();
+    if (ssid !== undefined && (!ssid || new TextEncoder().encode(ssid).length > 32)) {
+      return Promise.reject(new RouterError("Network name must be 1-32 characters.", "validation"));
+    }
+    if (
+      patch.password !== undefined &&
+      (patch.password.length < 8 || patch.password.length > 63 || /[^\x20-\x7e]/.test(patch.password))
+    ) {
+      return Promise.reject(
+        new RouterError("Wi-Fi password must be 8-63 printable characters.", "validation"),
+      );
+    }
+    if (ssid === undefined && patch.password === undefined) return Promise.resolve();
+
+    return this.lock.run(async () => {
+      // Applying one password to both bands saves back to back; the
+      // first save restarts its radio, so the second read may need a
+      // moment before the config answers again.
+      let configs: MainWifiConfig[] | undefined;
+      for (let attempt = 0; attempt < 4 && !configs; attempt++) {
+        if (attempt) await new Promise((r) => setTimeout(r, 2000));
+        configs = await this.readMainWifi()
+          .then((r) => r.configs)
+          .catch((e) => {
+            if (attempt === 3 || (e instanceof RouterError && e.code === "session-expired")) throw e;
+            return undefined;
+          });
+      }
+      const config = configs?.find((c) => c.id === id);
+      if (!config) {
+        throw new RouterError("That Wi-Fi network wasn't found on the router.", "rejected");
+      }
+      // Open and WEP networks write through a different config shape;
+      // sending them a PSK Apply could silently turn security on.
+      if (!isPskBeacon(config.fields.BeaconType)) {
+        throw new RouterError(
+          "Changing this network's name or password isn't available in RouterDeck yet. Use the router's own page.",
+          "unsupported",
+        );
+      }
+      const nextSsid = ssid ?? config.fields.ESSID ?? "";
+      if (!nextSsid) {
+        throw new RouterError("RouterDeck couldn't read the current Wi-Fi name.", "rejected");
+      }
+      const nextPassword = patch.password ?? (await decodeWifiPassword(config, this.tmpToken));
+      if (!nextPassword) {
+        throw new RouterError(
+          "RouterDeck couldn't read the current Wi-Fi password, so it can't keep it while renaming. Enter a new password too.",
+          "rejected",
+        );
+      }
+
+      // setEncode firmware wants the passphrase AES-encrypted under a
+      // one-off key seed that travels RSA-wrapped in the encode field.
+      // The XML marking KeyPassphrase encoded proves the paired
+      // getEncode; only an explicit commConf "setEncode": false opts out.
+      let passphrase = nextPassword;
+      let encodeValue: string | undefined;
+      if (config.passwordEncoded && this.setEncode !== false) {
+        if (!this.rsaPem) {
+          const shell = await this.request(`${this.ctx.baseUrl}/`);
+          if (probeModel(shell)) {
+            throw new RouterError("Your router session expired. Please sign in again.", "session-expired");
+          }
+        }
+        const cryptoKey = randomDigitString(16);
+        const cryptoIv = randomDigitString(16);
+        passphrase = await encodeEncodedField(nextPassword, cryptoKey, cryptoIv);
+        encodeValue = rsaEncryptBase64(this.rsaPem ?? FALLBACK_RSA_PEM, `${cryptoKey}+${cryptoIv}`);
+      }
+
+      await this.step(`saving the ${config.band} Wi-Fi settings`, () =>
+        this.postMenuData(
+          VIEW.wlanBasic,
+          DATA.wlanSsidConf,
+          buildWifiUpdateFields(config, nextSsid, passphrase, encodeValue),
+        ),
+      );
+
+      // Saving restarts the radio and the firmware answers SUCC even for
+      // some no-ops, so read back until the new values show. If this
+      // device was on the renamed network, the router may simply be
+      // unreachable from here until it rejoins under the new details.
+      let reachable = false;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const after = await this.readMainWifi().catch((e) => {
+          if (e instanceof RouterError && e.code === "session-expired") throw e;
+          return null;
+        });
+        if (!after) continue;
+        reachable = true;
+        const network = after.networks.find((n) => n.id === id);
+        if (
+          network &&
+          (ssid === undefined || network.ssid === nextSsid) &&
+          (patch.password === undefined || network.password === nextPassword)
+        ) {
+          return;
+        }
+      }
+      throw new RouterError(
+        reachable
+          ? "The router didn't apply the new Wi-Fi settings. Try again, or change them on the router's own page."
+          : "The new Wi-Fi settings were sent, but RouterDeck couldn't reconnect to verify them. If the name or password changed, reconnect your devices and refresh.",
+        "rejected",
+      );
+    });
   }
 
   getSiteBlocking(): Promise<SiteBlocking> {
