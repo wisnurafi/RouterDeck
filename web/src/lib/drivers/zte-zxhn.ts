@@ -589,8 +589,10 @@ class ZteZxhnDriver implements RouterDriver {
             ) ?? [],
           ),
         ]
-          .slice(0, 14)
-          .join(",");
+          .filter((name) => !name.startsWith("div_") && !name.startsWith("fillData_"))
+          .slice(0, 8)
+          .join(" ")
+          .slice(0, 130);
         throw new RouterError(`[page: ${pageFields || "none"}] ${e.message}`, e.code);
       }
       throw e;
