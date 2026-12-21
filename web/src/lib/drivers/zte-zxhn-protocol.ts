@@ -821,9 +821,15 @@ export function buildWifiRadioFields(
     fields.push([`Band_${i}`, radio.band.includes("5") ? "5GHz" : "2.4GHz"]);
     fields.push([`RadioStatus_${i}`, (radio.id === targetRadioId ? enabled : radio.enabled) ? "1" : "0"]);
   });
+  // The F679L page also serializes its template's hidden instance fields
+  // and button names; without them its handler answers SessionTimeout.
+  fields.push(["_InstID", "IGD"]);
+  fields.push(["Band", ""]);
   fields.push(["TimeStartHour", config.timeStartHour]);
   fields.push(["TimeStartMin", config.timeStartMin]);
   fields.push(["TimeEndHour", config.timeEndHour]);
   fields.push(["TimeEndMin", config.timeEndMin]);
+  fields.push(["Btn_cancel_WlanBasicAdConf", ""]);
+  fields.push(["Btn_apply_WlanBasicAdConf", ""]);
   return fields;
 }

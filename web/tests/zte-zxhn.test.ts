@@ -336,7 +336,9 @@ test("radio toggle preserves the other band and the sleep schedule", () => {
     "IF_ACTION=Apply&RadioStatus=&TimerEnable=1" +
       "&_InstID_0=DEV.WIFI.RD1&Band_0=2.4GHz&RadioStatus_0=1" +
       "&_InstID_1=DEV.WIFI.RD2&Band_1=5GHz&RadioStatus_1=1" +
-      "&TimeStartHour=23&TimeStartMin=30&TimeEndHour=6&TimeEndMin=15",
+      "&_InstID=IGD&Band=" +
+      "&TimeStartHour=23&TimeStartMin=30&TimeEndHour=6&TimeEndMin=15" +
+      "&Btn_cancel_WlanBasicAdConf=&Btn_apply_WlanBasicAdConf=",
   );
   assert.equal(buildWifiRadioFields(config, "DEV.WIFI.RD9", true), null);
 });

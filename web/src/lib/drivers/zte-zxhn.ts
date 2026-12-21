@@ -123,7 +123,6 @@ class ZteZxhnDriver implements RouterDriver {
   private integCheck?: boolean;
   private setEncode?: boolean;
   private rsaPem?: string;
-  private lastPrimeBody = "";
 
   constructor(private ctx: DriverContext) {}
 
@@ -216,7 +215,6 @@ class ZteZxhnDriver implements RouterDriver {
   /** Fetches the owning menuView page; menuData answers only after this. */
   private async prime(view: string): Promise<void> {
     const body = await this.request(this.url("menuView", view));
-    this.lastPrimeBody = body;
     this.checkXml(body);
     if (probeModel(body)) {
       throw new RouterError("Your router session expired. Please sign in again.", "session-expired");
@@ -575,20 +573,9 @@ class ZteZxhnDriver implements RouterDriver {
 
     // No re-prime here: the radio read just primed wlanBasic, and this
     // Apply follows that read directly.
-    const summary = fields.map(([k, v]) => `${k}=${v}`).join(" ");
-    try {
-      await this.step(`turning the ${config.band} radio ${enabled ? "on" : "off"} [${summary}]`, () =>
-        this.postMenuData(VIEW.wlanBasic, DATA.wlanRadio, fields, { prime: false }),
-      );
-    } catch (e) {
-      if (e instanceof RouterError) {
-        const tags = [...new Set(this.lastPrimeBody.match(/[a-z0-9_]+\.lua/g) ?? [])]
-          .join(" ")
-          .slice(0, 380);
-        throw new RouterError(`[tags: ${tags || "none"}] ${e.message}`, e.code);
-      }
-      throw e;
-    }
+    await this.step(`turning the ${config.band} radio ${enabled ? "on" : "off"}`, () =>
+      this.postMenuData(VIEW.wlanBasic, DATA.wlanRadio, fields, { prime: false }),
+    );
 
     let reachable = false;
     for (let attempt = 0; attempt < 5; attempt++) {
