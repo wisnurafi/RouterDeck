@@ -8,6 +8,7 @@ import {
   buildPolicyFields,
   buildRuleDeleteFields,
   buildRuleSaveFields,
+  buildWifiRadioFields,
   buildWifiUpdateFields,
   decodeEncodedField,
   detectShellCrypto,
@@ -23,6 +24,7 @@ import {
   parseRouterStatus,
   parseWanStatus,
   parseWifiNetworks,
+  parseWifiRadioConfig,
   probeModel,
   randomDigitString,
   rsaEncryptBase64,
@@ -116,7 +118,7 @@ test("parseWifiNetworks picks the main SSID per band and decodes passwords", asy
   assert.equal(networks[0].ssid, "HomeWiFi");
   assert.equal(networks[0].password, "ExamplePass24G!");
   assert.equal(networks[0].security, "WPA2-Personal");
-  assert.deepEqual(networks[0].editable, { ssid: true, password: true, enabled: false });
+  assert.deepEqual(networks[0].editable, { ssid: true, password: true, enabled: true });
   assert.equal(networks[1].band, "5GHz");
   assert.equal(networks[1].ssid, "HomeWiFi_5G");
   assert.equal(networks[1].password, "ExamplePass5G!");
@@ -282,12 +284,61 @@ test("Wi-Fi update fields preserve the current config, only ESSID/passphrase cha
 test("open networks are not editable, setEncode comes from commConf", async () => {
   const open = SSID_CONF.replace("<ParaValue>11i</ParaValue>", "<ParaValue>None</ParaValue>");
   const networks = await parseWifiNetworks(open, "st987654321");
-  assert.deepEqual(networks[0].editable, { ssid: false, password: false, enabled: false });
+  // Name/password stay locked on an open network; the radio switch works.
+  assert.deepEqual(networks[0].editable, { ssid: false, password: false, enabled: true });
   assert.equal(networks[0].password, undefined);
+
+  // A disabled SSID locks the radio switch: radio on cannot revive it.
+  const disabled = SSID_CONF.replace(
+    "<ParaName>Enable</ParaName><ParaValue>1</ParaValue><ParaName>ESSID</ParaName><ParaValue>HomeWiFi</ParaValue>",
+    "<ParaName>Enable</ParaName><ParaValue>0</ParaValue><ParaName>ESSID</ParaName><ParaValue>HomeWiFi</ParaValue>",
+  );
+  const disabledNetworks = await parseWifiNetworks(disabled, "st987654321");
+  assert.equal(disabledNetworks[0].editable.enabled, false);
 
   const shell = `<script>var commConf = JSON.parse('{"getEncode":true,"setEncode":true,"IntegCheck":true}');</script>`;
   assert.equal(detectShellCrypto(shell)?.setEncode, true);
   const plain = `<script>var commConf = JSON.parse('{"getEncode":false,"setEncode":false,"IntegCheck":false}');</script>`;
   assert.equal(detectShellCrypto(plain)?.setEncode, false);
   assert.equal(detectShellCrypto("<script>asyEncode(x)</script>")?.setEncode, undefined);
+});
+
+const RADIO_CONF = `<ajax_response_xml_root>${ok}
+<OBJ_WLANSETTING_ID>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.RD1</ParaValue><ParaName>Band</ParaName><ParaValue>2.4GHz</ParaValue><ParaName>RadioStatus</ParaName><ParaValue>1</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.RD2</ParaValue><ParaName>Band</ParaName><ParaValue>5GHz</ParaValue><ParaName>RadioStatus</ParaName><ParaValue>0</ParaValue></Instance>
+</OBJ_WLANSETTING_ID>
+<OBJ_WLANTIMECFG_ID>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.TIMER</ParaValue><ParaName>TimerEnable</ParaName><ParaValue>1</ParaValue></Instance>
+</OBJ_WLANTIMECFG_ID>
+<OBJ_WLANTIME_ID>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.TIME1</ParaValue><ParaName>TimeStartHour</ParaName><ParaValue>23</ParaValue><ParaName>TimeStartMin</ParaName><ParaValue>30</ParaValue><ParaName>TimeEndHour</ParaName><ParaValue>6</ParaValue><ParaName>TimeEndMin</ParaName><ParaValue>15</ParaValue></Instance>
+</OBJ_WLANTIME_ID>
+</ajax_response_xml_root>`;
+
+test("radio toggle preserves the other band and the sleep schedule", () => {
+  const config = parseWifiRadioConfig(RADIO_CONF);
+  assert.deepEqual(config.radios, [
+    { id: "DEV.WIFI.RD1", band: "2.4GHz", enabled: true },
+    { id: "DEV.WIFI.RD2", band: "5GHz", enabled: false },
+  ]);
+  // Main SSIDs map to their radios for the toggle.
+  assert.deepEqual(
+    parseMainWifiConfigs(SSID_CONF).map((c) => [c.id, c.radioId]),
+    [
+      ["DEV.WIFI.AP1", "DEV.WIFI.RD1"],
+      ["DEV.WIFI.AP5", "DEV.WIFI.RD2"],
+    ],
+  );
+  const fields = buildWifiRadioFields(config, "DEV.WIFI.RD2", true);
+  assert.equal(
+    encodeFormBody(fields!),
+    "IF_ACTION=Apply&RadioStatus=&TimerEnable=1" +
+      "&_InstID_0=DEV.WIFI.RD1&Band_0=2.4GHz&RadioStatus_0=1" +
+      "&_InstID_1=DEV.WIFI.RD2&Band_1=5GHz&RadioStatus_1=1" +
+      "&_InstID=IGD&Band=" +
+      "&TimeStartHour=23&TimeStartMin=30&TimeEndHour=6&TimeEndMin=15" +
+      "&Btn_cancel_WlanBasicAdConf=&Btn_apply_WlanBasicAdConf=",
+  );
+  assert.equal(buildWifiRadioFields(config, "DEV.WIFI.RD9", true), null);
 });

@@ -14,6 +14,7 @@ import {
   buildPolicyFields,
   buildRuleDeleteFields,
   buildRuleSaveFields,
+  buildWifiRadioFields,
   buildWifiUpdateFields,
   decodeWifiPassword,
   decodeXmlText,
@@ -33,6 +34,7 @@ import {
   parseRouterStatus,
   parseWanStatus,
   parseWifiNetworks,
+  parseWifiRadioConfig,
   probeModel,
   randomDigitString,
   rsaEncryptBase64,
@@ -58,9 +60,11 @@ import {
  * SessionTimeout. Every read below primes its view first.
  *
  * Reads (overview, devices, Wi-Fi) are proven on a real F679L, as is
- * device blocking through the WLAN MAC filter. SSID/password writes use
- * the same write layer plus setEncode field encryption; every other
- * write still reports as unsupported until proven the same way.
+ * device blocking through the WLAN MAC filter, and SSID/password
+ * writes. Writes share one layer (IntegCheck Check header, rotating
+ * tmp token, prime-before-POST) plus setEncode field encryption where
+ * the firmware asks for it; every other write still reports as
+ * unsupported until proven the same way.
  *
  * Writes are menuData POSTs. Firmware with IntegCheck wants a Check header
  * signing the exact form body; the shell page advertises that in commConf.
@@ -80,6 +84,7 @@ const DATA = {
   lanDevices: "accessdev_landevs_lua.lua",
   wlanClients: "wlan_client_stat_lua.lua",
   wlanSsidConf: "wlan_wlansssidconf_lua.lua",
+  wlanRadio: "wlan_wlanbasiconoff_lua.lua",
   macFilterPolicy: "wlan_macfilteraclpolicy_lua.lua",
   macFilterRule: "wlan_macfilterrule_lua.lua",
 } as const;
@@ -173,12 +178,16 @@ class ZteZxhnDriver implements RouterDriver {
   private checkXml(body: string): void {
     const value = xmlErrorValue(body);
     if (!value || value === "SUCC") return;
+    const param = body.match(/<IF_ERRORPARAM>([\s\S]*?)<\/IF_ERRORPARAM>/)?.[1]?.trim();
     if (/sessiontimeout/i.test(value)) {
-      throw new RouterError("Your router session expired. Please sign in again.", "session-expired");
+      const detail = param && param !== "SUCC" ? ` (${param.replace(/[<>]/g, "").trim().slice(0, 80)})` : "";
+      throw new RouterError(
+        `Your router session expired. Please sign in again.${detail}`,
+        "session-expired",
+      );
     }
     // Surface the firmware's own reason; a bare "refused" once hid whether
     // a write failed on parameters, privilege, or something else entirely.
-    const param = body.match(/<IF_ERRORPARAM>([\s\S]*?)<\/IF_ERRORPARAM>/)?.[1]?.trim();
     const detail = param && param !== "SUCC" ? `${value}, ${param}` : value;
     const reason = detail.replace(/[<>]/g, "").trim().slice(0, 120);
     throw new RouterError(
@@ -187,12 +196,16 @@ class ZteZxhnDriver implements RouterDriver {
     );
   }
 
-  /** Names the failing write step; firmware reasons alone ("FAIL") don't. */
-  private async step(what: string, run: () => Promise<void>): Promise<void> {
+  /**
+   * Names the failing step; firmware reasons alone ("FAIL", a bare
+   * session-expired) don't say where a write actually stopped.
+   */
+  private async step<T>(what: string, run: () => Promise<T>): Promise<T> {
     try {
-      await run();
+      return await run();
     } catch (e) {
-      if (e instanceof RouterError && e.code === "rejected") {
+      // At most two labels: the innermost step and its caller.
+      if (e instanceof RouterError && e.message.split("(while ").length <= 2) {
         throw new RouterError(`${e.message} (while ${what})`, e.code);
       }
       throw e;
@@ -221,8 +234,15 @@ class ZteZxhnDriver implements RouterDriver {
    * the write refused. Adds the rotating session token as the last field
    * and, on IntegCheck firmware, the Check header over the exact body.
    */
-  private async postMenuData(view: string, tag: string, fields: readonly FormField[]): Promise<void> {
-    await this.prime(view);
+  private async postMenuData(
+    view: string,
+    tag: string,
+    fields: readonly FormField[],
+    opts: { prime?: boolean } = {},
+  ): Promise<void> {
+    if (opts.prime !== false) {
+      await this.step(`priming the ${view} page`, () => this.prime(view));
+    }
     if (!this.sessionToken || this.integCheck === undefined) {
       // The shell page carries both the fresh token and commConf.
       const shell = await this.request(`${this.ctx.baseUrl}/`);
@@ -241,12 +261,14 @@ class ZteZxhnDriver implements RouterDriver {
       headers.Check = await integrityCheckHeader(body, this.rsaPem ?? FALLBACK_RSA_PEM);
     }
     const params = new URLSearchParams({ _type: "menuData", _tag: tag });
-    const reply = await this.request(`${this.ctx.baseUrl}/?${params.toString()}`, {
-      method: "POST",
-      body,
-      headers,
+    await this.step(`posting to ${tag}`, async () => {
+      const reply = await this.request(`${this.ctx.baseUrl}/?${params.toString()}`, {
+        method: "POST",
+        body,
+        headers,
+      });
+      this.checkXml(reply);
     });
-    this.checkXml(reply);
   }
 
   // ---------------------------------------------------------------- session
@@ -526,8 +548,65 @@ class ZteZxhnDriver implements RouterDriver {
     });
   }
 
+  /** Radio on/off for the band the given main SSID sits on. */
+  private async setRadioEnabled(id: string, enabled: boolean): Promise<void> {
+    const { configs } = await this.step("reading the Wi-Fi config", () => this.readMainWifi());
+    const config = configs.find((c) => c.id === id);
+    if (!config) {
+      throw new RouterError("That Wi-Fi network wasn't found on the router.", "rejected");
+    }
+    if (config.fields.Enable !== "1") {
+      throw new RouterError(
+        "This network is disabled in the router's own settings, so the radio switch can't turn it on. Enable it on the router's page first.",
+        "unsupported",
+      );
+    }
+    const readRadio = async () =>
+      parseWifiRadioConfig(await this.menuData(VIEW.wlanBasic, DATA.wlanRadio));
+    const radioConfig = await this.step("reading the radio state", readRadio);
+    const fields = buildWifiRadioFields(radioConfig, config.radioId, enabled);
+    if (!fields) {
+      throw new RouterError("That Wi-Fi radio wasn't found on the router.", "rejected");
+    }
+    // Already in the wanted state: no write, no radio restart.
+    if (radioConfig.radios.find((r) => r.id === config.radioId)?.enabled === enabled) return;
+
+    // No re-prime here: the radio read just primed wlanBasic, and this
+    // Apply follows that read directly.
+    await this.step(`turning the ${config.band} radio ${enabled ? "on" : "off"}`, () =>
+      this.postMenuData(VIEW.wlanBasic, DATA.wlanRadio, fields, { prime: false }),
+    );
+
+    let reachable = false;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const after = await readRadio().catch((e) => {
+        if (e instanceof RouterError && e.code === "session-expired") {
+          throw new RouterError(`${e.message} (while verifying the radio switch)`, e.code);
+        }
+        return null;
+      });
+      if (!after) continue;
+      reachable = true;
+      if (after.radios.find((r) => r.id === config.radioId)?.enabled === enabled) return;
+    }
+    throw new RouterError(
+      reachable
+        ? `The router didn't turn the ${config.band} Wi-Fi ${enabled ? "on" : "off"}. Try again, or use the router's own page.`
+        : `The ${config.band} Wi-Fi switch was sent, but RouterDeck couldn't reconnect to verify it. Reconnect your devices and refresh.`,
+      "rejected",
+    );
+  }
+
   updateWifi(id: string, patch: WifiPatch): Promise<void> {
-    if (patch.enabled !== undefined) return this.unsupported("Turning Wi-Fi on or off");
+    if (patch.enabled !== undefined) {
+      if (patch.ssid !== undefined || patch.password !== undefined) {
+        return Promise.reject(
+          new RouterError("Change the name/password and the on/off switch separately.", "validation"),
+        );
+      }
+      return this.lock.run(() => this.setRadioEnabled(id, patch.enabled!));
+    }
     const ssid = patch.ssid?.trim();
     if (ssid !== undefined && (!ssid || new TextEncoder().encode(ssid).length > 32)) {
       return Promise.reject(new RouterError("Network name must be 1-32 characters.", "validation"));
