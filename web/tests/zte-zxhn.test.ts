@@ -24,6 +24,7 @@ import {
   parseMacFilterRules,
   parseMainWifiConfigs,
   parseParentControls,
+  parsePonOptical,
   parseRouterStatus,
   parseWanStatus,
   parseWifiNetworks,
@@ -379,4 +380,22 @@ test("parental schedule parses and builds the page's exact fields", () => {
     ),
     true,
   );
+});
+
+test("PON optical telemetry parses, empty answers stay undefined", () => {
+  const body = `<ajax_response_xml_root>${ok}
+<OBJ_PON_OPTICALPARA_ID>
+<Instance><ParaName>RxPower</ParaName><ParaValue>-21.42</ParaValue><ParaName>TxPower</ParaName><ParaValue>2.31</ParaValue><ParaName>Temp</ParaName><ParaValue>46.5</ParaValue></Instance>
+</OBJ_PON_OPTICALPARA_ID>
+<OBJ_GPONREGSTATUS_ID>
+<Instance><ParaName>RegStatus</ParaName><ParaValue>5</ParaValue></Instance>
+</OBJ_GPONREGSTATUS_ID>
+</ajax_response_xml_root>`;
+  assert.deepEqual(parsePonOptical(body), {
+    rxPowerDbm: -21.42,
+    txPowerDbm: 2.31,
+    temperatureC: 46.5,
+    status: "O5 Operation",
+  });
+  assert.equal(parsePonOptical(`<ajax_response_xml_root>${ok}</ajax_response_xml_root>`), undefined);
 });

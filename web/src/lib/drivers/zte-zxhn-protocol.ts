@@ -1,4 +1,4 @@
-import type { Band, Device, ScheduledBlock, ScheduledBlockInput, WanConnection, WifiNetwork } from "../router/types";
+import type { Band, Device, Overview, ScheduledBlock, ScheduledBlockInput, WanConnection, WifiNetwork } from "../router/types";
 
 /**
  * Pure protocol helpers for the ZTE ZXHN Lua/XML web UI: XML shapes, token
@@ -720,6 +720,34 @@ export function buildRuleDeleteFields(id: string): FormField[] {
     ["IF_ACTION", "Delete"],
     ["_InstID", id],
   ];
+}
+
+// ------------------------------------------------------------ PON optical
+// Read-only telemetry on optical_info_lua.lua. Some firmware hides this
+// behind a superadmin account; the driver treats a denial as "no fiber
+// data" instead of failing the overview.
+
+const PON_REG_STATES: Record<string, string> = {
+  "1": "O1 Initial",
+  "2": "O2 Standby",
+  "3": "O3 Serial number",
+  "4": "O4 Ranging",
+  "5": "O5 Operation",
+  "6": "O6 POPUP",
+  "7": "O7 Emergency stop",
+};
+
+export function parsePonOptical(body: string): Overview["fiber"] {
+  const optical = xmlInstances(body, "OBJ_PON_OPTICALPARA_ID")[0];
+  const reg = xmlInstances(body, "OBJ_GPONREGSTATUS_ID")[0];
+  const rxPowerDbm = parseNumber(optical?.RxPower);
+  const txPowerDbm = parseNumber(optical?.TxPower);
+  const temperatureC = parseNumber(optical?.Temp);
+  const status = reg?.RegStatus ? (PON_REG_STATES[reg.RegStatus.trim()] ?? clean(reg.RegStatus)) : undefined;
+  if (rxPowerDbm === undefined && txPowerDbm === undefined && temperatureC === undefined && !status) {
+    return undefined;
+  }
+  return { rxPowerDbm, txPowerDbm, temperatureC, status };
 }
 
 // ------------------------------------------------------- parental controls
