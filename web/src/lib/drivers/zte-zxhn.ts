@@ -158,7 +158,13 @@ class ZteZxhnDriver implements RouterDriver {
     if (/sessiontimeout/i.test(value)) {
       throw new RouterError("Your router session expired. Please sign in again.", "session-expired");
     }
-    throw new RouterError("The router refused that request.", "rejected");
+    // Surface the firmware's own reason; a bare "refused" once hid whether
+    // a write failed on parameters, privilege, or something else entirely.
+    const reason = value.replace(/[<>]/g, "").trim().slice(0, 120);
+    throw new RouterError(
+      reason ? `The router refused that request (${reason}).` : "The router refused that request.",
+      "rejected",
+    );
   }
 
   /** Fetches the owning menuView page; menuData answers only after this. */
@@ -178,11 +184,13 @@ class ZteZxhnDriver implements RouterDriver {
   }
 
   /**
-   * One menuData write. The caller primes the owning view first; this adds
-   * the rotating session token as the last field and, on IntegCheck
-   * firmware, the Check header over the exact serialized body.
+   * One menuData write. Primes the owning view immediately before posting,
+   * like the firmware's own pages do; a menuData read in between can leave
+   * the write refused. Adds the rotating session token as the last field
+   * and, on IntegCheck firmware, the Check header over the exact body.
    */
-  private async postMenuData(tag: string, fields: readonly FormField[]): Promise<void> {
+  private async postMenuData(view: string, tag: string, fields: readonly FormField[]): Promise<void> {
+    await this.prime(view);
     if (!this.sessionToken || this.integCheck === undefined) {
       // The shell page carries both the fresh token and commConf.
       const shell = await this.request(`${this.ctx.baseUrl}/`);
@@ -443,15 +451,15 @@ class ZteZxhnDriver implements RouterDriver {
         // nothing, so a failure midway never half-blocks anyone.
         for (const ssid of main) {
           if (!own.some((r) => r.interfaceId === ssid.ssidId)) {
-            await this.postMenuData(DATA.macFilterRule, buildRuleSaveFields(mac, ssid.ssidId));
+            await this.postMenuData(VIEW.wlanAdvanced, DATA.macFilterRule, buildRuleSaveFields(mac, ssid.ssidId));
           }
         }
         if (main.some((p) => p.mode !== "Ban")) {
-          await this.postMenuData(DATA.macFilterPolicy, buildPolicyFields(policies, mainIds, "Ban"));
+          await this.postMenuData(VIEW.wlanAdvanced, DATA.macFilterPolicy, buildPolicyFields(policies, mainIds, "Ban"));
         }
       } else {
         for (const rule of own) {
-          await this.postMenuData(DATA.macFilterRule, buildRuleDeleteFields(rule.id));
+          await this.postMenuData(VIEW.wlanAdvanced, DATA.macFilterRule, buildRuleDeleteFields(rule.id));
         }
         // The Ban policy stays: other rules may rely on it, and an empty
         // ban list blocks nobody.
