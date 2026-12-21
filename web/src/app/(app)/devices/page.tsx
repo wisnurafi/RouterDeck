@@ -33,6 +33,7 @@ function DeviceRow({
   busy,
   isMe,
   onToggleMe,
+  canBlock,
 }: {
   d: Device;
   onBlock: () => void;
@@ -41,6 +42,8 @@ function DeviceRow({
   busy: boolean;
   isMe: boolean;
   onToggleMe: () => void;
+  /** False when this router's blocking cannot touch this device (e.g. cable). */
+  canBlock: boolean;
 }) {
   const names = useNicknames((s) => s.names);
   const labels = useAccessLabels();
@@ -96,11 +99,11 @@ function DeviceRow({
           <Button size="sm" variant="success" onClick={onUnblock} loading={busy} className="shrink-0 px-2.5 sm:px-3">
             {!busy && <Check className="size-4" />} {labels.unblockLabel}
           </Button>
-        ) : (
+        ) : canBlock ? (
           <Button size="sm" variant="soft-danger" onClick={onBlock} loading={busy} className="shrink-0 px-2.5 sm:px-3">
             {!busy && <Ban className="size-4" />} {labels.blockLabel}
           </Button>
-        )}
+        ) : null}
         <button onClick={() => setOpen((o) => !o)} className="hidden rounded-lg p-1.5 text-muted hover:bg-[var(--surface-2)] sm:block" aria-label="Details">
           <MoreHorizontal className="size-5" />
         </button>
@@ -379,6 +382,7 @@ export default function DevicesPage() {
                   setRename(d);
                   setRenameValue(names[d.mac] ?? d.hostname ?? "");
                 }}
+                canBlock={!(blockScope === "wifi" && d.medium === "wired")}
               />
             ))}
           </ul>

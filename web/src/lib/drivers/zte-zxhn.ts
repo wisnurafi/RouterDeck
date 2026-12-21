@@ -1,0 +1,555 @@
+import type {
+  Device,
+  DriverContext,
+  DriverFactory,
+  Overview,
+  RouterDriver,
+  SiteBlocking,
+  WifiNetwork,
+  WifiPatch,
+} from "../router/types";
+import { RouterError } from "../router/types";
+import { Mutex } from "../router/util";
+import {
+  buildPolicyFields,
+  buildRuleDeleteFields,
+  buildRuleSaveFields,
+  decodeXmlText,
+  detectShellCrypto,
+  encodeFormBody,
+  extractToken,
+  FALLBACK_RSA_PEM,
+  integrityCheckHeader,
+  mainSsidPolicies,
+  normalizeMac,
+  parseDevices,
+  parseMacFilterPolicies,
+  parseMacFilterRules,
+  parseRouterStatus,
+  parseWanStatus,
+  parseWifiNetworks,
+  probeModel,
+  sha256Hex,
+  xmlErrorValue,
+  type FormField,
+  type MacFilterPolicy,
+  type MacFilterRule,
+} from "./zte-zxhn-protocol";
+
+/**
+ * ZTE ZXHN GPON ONTs (F679L, F670L and relatives) running the Lua/XML web UI.
+ *
+ * Login is a three-step handshake:
+ *   GET  /?_type=loginData&_tag=login_entry   -> JSON with sess_token
+ *   GET  /?_type=loginData&_tag=login_token   -> XML with a numeric challenge
+ *   POST /?_type=loginData&_tag=login_entry   -> Password = SHA256(password + challenge)
+ * The session itself is a cookie held by the transport bridge.
+ *
+ * Data pages are stateful: the owning menuView page must be fetched before
+ * its menuData XML endpoint answers, otherwise the router replies
+ * SessionTimeout. Every read below primes its view first.
+ *
+ * Reads (overview, devices, Wi-Fi) are proven on a real F679L. The first
+ * write is device blocking through the WLAN MAC filter; every other write
+ * still reports as unsupported until it has been proven the same way.
+ *
+ * Writes are menuData POSTs. Firmware with IntegCheck wants a Check header
+ * signing the exact form body; the shell page advertises that in commConf.
+ */
+
+const VIEW = {
+  localNetStatus: "localNetStatus",
+  ethWanStatus: "ethWanStatus",
+  statusMgr: "statusMgr",
+  wlanBasic: "wlanBasic",
+  wlanAdvanced: "wlanAdvanced",
+} as const;
+
+const DATA = {
+  routerStatus: "devmgr_statusmgr_lua.lua",
+  wanStatus: "wan_internetstatus_lua.lua",
+  lanDevices: "accessdev_landevs_lua.lua",
+  wlanClients: "wlan_client_stat_lua.lua",
+  wlanSsidConf: "wlan_wlansssidconf_lua.lua",
+  macFilterPolicy: "wlan_macfilteraclpolicy_lua.lua",
+  macFilterRule: "wlan_macfilterrule_lua.lua",
+} as const;
+
+interface LoginEntry {
+  sess_token?: string;
+  login_need_refresh?: boolean | number | string;
+  loginErrMsg?: string;
+  lockingTime?: number | string;
+  promptMsg?: string;
+}
+
+function truthy(v: boolean | number | string | undefined): boolean {
+  return v === true || v === 1 || v === "1" || v === "true";
+}
+
+class ZteZxhnDriver implements RouterDriver {
+  readonly id = "zte-zxhn";
+  readonly name = "ZTE ZXHN fiber";
+  readonly capabilities = {
+    devices: true,
+    blockDevices: true,
+    // WLAN MAC filtering: a blocked device cannot join the Wi-Fi at all,
+    // and devices on a cable are not affected.
+    blockScope: "wifi" as const,
+    wifi: true,
+    siteBlocking: false,
+    adminPassword: false,
+    reboot: false,
+    fiber: false,
+    advanced: false,
+  };
+  private lock = new Mutex();
+  private sessionToken?: string;
+  private tmpToken?: string;
+  private integCheck?: boolean;
+  private rsaPem?: string;
+
+  constructor(private ctx: DriverContext) {}
+
+  get baseUrl() {
+    return this.ctx.baseUrl;
+  }
+
+  // ---------------------------------------------------------------- transport
+
+  private url(type: string, tag: string, extra: Record<string, string> = {}): string {
+    const params = new URLSearchParams({ _type: type, _tag: tag, ...extra, _: String(Date.now()) });
+    return `${this.ctx.baseUrl}/?${params.toString()}`;
+  }
+
+  private async request(
+    url: string,
+    init: { method?: "GET" | "POST"; body?: string; headers?: Record<string, string> } = {},
+  ): Promise<string> {
+    const res = await this.ctx.transport.request({
+      url,
+      method: init.method ?? "GET",
+      headers: init.body
+        ? { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8", ...init.headers }
+        : init.headers,
+      body: init.body,
+      timeoutMs: 20000,
+    });
+    if (res.status >= 400) throw new RouterError(`The router answered ${res.status}.`, "unknown");
+    // The rotating token pages hand out is _sessionTmpToken; the plain
+    // _sessionTOKEN assignment can be stale, and posting it gets
+    // "This page has expired" from the firmware. Prefer the tmp value
+    // for writes too, falling back to the plain one.
+    this.tmpToken = extractToken(res.body, "_sessionTmpToken") ?? this.tmpToken;
+    this.sessionToken =
+      extractToken(res.body, "_sessionTmpToken") ??
+      extractToken(res.body, "_sessionTOKEN") ??
+      this.sessionToken;
+    // The login page also matches the plaintext-shell shape; it must not
+    // downgrade what an authenticated shell already established.
+    const crypto = probeModel(res.body) ? undefined : detectShellCrypto(res.body);
+    if (crypto) {
+      // A menuView page without commConf looks plaintext even on protected
+      // firmware, so only an explicit commConf may turn IntegCheck off.
+      // Inferring "off" here once sent a block POST without its Check
+      // header and the router answered 400.
+      if (crypto.integCheck || crypto.explicit) this.integCheck = crypto.integCheck;
+      this.rsaPem = crypto.rsaPem ?? this.rsaPem;
+    }
+    return res.body;
+  }
+
+  private checkXml(body: string): void {
+    const value = xmlErrorValue(body);
+    if (!value || value === "SUCC") return;
+    if (/sessiontimeout/i.test(value)) {
+      throw new RouterError("Your router session expired. Please sign in again.", "session-expired");
+    }
+    // Surface the firmware's own reason; a bare "refused" once hid whether
+    // a write failed on parameters, privilege, or something else entirely.
+    const param = body.match(/<IF_ERRORPARAM>([\s\S]*?)<\/IF_ERRORPARAM>/)?.[1]?.trim();
+    const detail = param && param !== "SUCC" ? `${value}, ${param}` : value;
+    const reason = detail.replace(/[<>]/g, "").trim().slice(0, 120);
+    throw new RouterError(
+      reason ? `The router refused that request (${reason}).` : "The router refused that request.",
+      "rejected",
+    );
+  }
+
+  /** Names the failing write step; firmware reasons alone ("FAIL") don't. */
+  private async step(what: string, run: () => Promise<void>): Promise<void> {
+    try {
+      await run();
+    } catch (e) {
+      if (e instanceof RouterError && e.code === "rejected") {
+        throw new RouterError(`${e.message} (while ${what})`, e.code);
+      }
+      throw e;
+    }
+  }
+
+  /** Fetches the owning menuView page; menuData answers only after this. */
+  private async prime(view: string): Promise<void> {
+    const body = await this.request(this.url("menuView", view));
+    this.checkXml(body);
+    if (probeModel(body)) {
+      throw new RouterError("Your router session expired. Please sign in again.", "session-expired");
+    }
+  }
+
+  private async menuData(view: string, tag: string, extra: Record<string, string> = {}): Promise<string> {
+    await this.prime(view);
+    const body = await this.request(this.url("menuData", tag, extra));
+    this.checkXml(body);
+    return body;
+  }
+
+  /**
+   * One menuData write. Primes the owning view immediately before posting,
+   * like the firmware's own pages do; a menuData read in between can leave
+   * the write refused. Adds the rotating session token as the last field
+   * and, on IntegCheck firmware, the Check header over the exact body.
+   */
+  private async postMenuData(view: string, tag: string, fields: readonly FormField[]): Promise<void> {
+    await this.prime(view);
+    if (!this.sessionToken || this.integCheck === undefined) {
+      // The shell page carries both the fresh token and commConf.
+      const shell = await this.request(`${this.ctx.baseUrl}/`);
+      if (probeModel(shell)) {
+        throw new RouterError("Your router session expired. Please sign in again.", "session-expired");
+      }
+    }
+    if (!this.sessionToken) {
+      throw new RouterError("Your router session expired. Please sign in again.", "session-expired");
+    }
+    const body = encodeFormBody([...fields, ["_sessionTOKEN", this.sessionToken]]);
+    const headers: Record<string, string> = {};
+    // Unknown means the shell said nothing readable; protected is the safe
+    // assumption for this UI family, plaintext firmware ignores the header.
+    if (this.integCheck !== false) {
+      headers.Check = await integrityCheckHeader(body, this.rsaPem ?? FALLBACK_RSA_PEM);
+    }
+    const params = new URLSearchParams({ _type: "menuData", _tag: tag });
+    const reply = await this.request(`${this.ctx.baseUrl}/?${params.toString()}`, {
+      method: "POST",
+      body,
+      headers,
+    });
+    this.checkXml(reply);
+  }
+
+  // ---------------------------------------------------------------- session
+
+  private async loginEntry(): Promise<LoginEntry> {
+    const body = await this.request(this.url("loginData", "login_entry"));
+    try {
+      return JSON.parse(body) as LoginEntry;
+    } catch {
+      throw new RouterError("The router sent something RouterDeck couldn't read.", "parse");
+    }
+  }
+
+  private checkLoginEntry(entry: LoginEntry, submitted: boolean): void {
+    const locking = Number(entry.lockingTime ?? 0);
+    if (Number.isFinite(locking) && locking > 0) {
+      throw new RouterError(
+        `Too many failed sign-ins, or another session is active. Try again in ${Math.ceil(locking)} seconds.`,
+        "rejected",
+      );
+    }
+    const message = `${entry.loginErrMsg ?? ""} ${entry.promptMsg ?? ""}`.trim();
+    if (message && /already|another user|other user|logged in|in use|busy|max user/i.test(message)) {
+      throw new RouterError(
+        "Another admin session is already open on this router. Close the router's own page in other tabs and try again.",
+        "rejected",
+      );
+    }
+    if (submitted && !truthy(entry.login_need_refresh)) {
+      throw new RouterError("Wrong username or password.", "auth");
+    }
+  }
+
+  login(username: string, password: string): Promise<void> {
+    return this.lock.run(async () => {
+      const boot = await this.loginEntry();
+      this.checkLoginEntry(boot, false);
+      const bootToken = boot.sess_token?.trim();
+      if (!bootToken) throw new RouterError("The router didn't start a sign-in session.", "parse");
+
+      const tokenBody = await this.request(this.url("loginData", "login_token"));
+      this.checkXml(tokenBody);
+      const challenge = decodeXmlText(tokenBody.replace(/<\/?ajax_response_xml_root>/g, ""));
+      if (!challenge) throw new RouterError("The router didn't send a sign-in challenge.", "parse");
+
+      const form = new URLSearchParams({
+        action: "login",
+        Username: username.trim(),
+        Password: await sha256Hex(password + challenge),
+        _sessionTOKEN: bootToken,
+      });
+      const body = await this.request(this.url("loginData", "login_entry"), {
+        method: "POST",
+        body: form.toString(),
+      });
+      let entry: LoginEntry;
+      try {
+        entry = JSON.parse(body) as LoginEntry;
+      } catch {
+        throw new RouterError("The router sent something RouterDeck couldn't read.", "parse");
+      }
+      this.checkLoginEntry(entry, true);
+      this.sessionToken = entry.sess_token?.trim() || bootToken;
+
+      // Best effort: the shell page carries the rotating session tokens,
+      // including the temporary one that encoded Wi-Fi fields are keyed with.
+      await this.request(`${this.ctx.baseUrl}/`).catch(() => undefined);
+    });
+  }
+
+  logout(): Promise<void> {
+    return this.lock.run(async () => {
+      try {
+        if (!this.sessionToken) await this.request(`${this.ctx.baseUrl}/`).catch(() => undefined);
+        if (this.sessionToken) {
+          const form = new URLSearchParams({ IF_LogOff: "1", _sessionTOKEN: this.sessionToken });
+          await this.request(this.url("loginData", "logout_entry"), { method: "POST", body: form.toString() });
+        }
+      } catch {
+        // Signing out locally must never trap the user in the app.
+      } finally {
+        this.sessionToken = undefined;
+        this.tmpToken = undefined;
+        this.integCheck = undefined;
+        this.rsaPem = undefined;
+        await this.ctx.transport.resetSession?.(this.ctx.baseUrl).catch(() => undefined);
+      }
+    });
+  }
+
+  isLoggedIn(): Promise<boolean> {
+    return this.lock.run(async () => {
+      try {
+        await this.menuData(VIEW.statusMgr, DATA.routerStatus);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------- reads
+
+  private async readMacFilter(): Promise<{ policies: MacFilterPolicy[]; rules: MacFilterRule[] }> {
+    await this.prime(VIEW.wlanAdvanced);
+    const policyBody = await this.request(this.url("menuData", DATA.macFilterPolicy));
+    this.checkXml(policyBody);
+    const ruleBody = await this.request(this.url("menuData", DATA.macFilterRule));
+    this.checkXml(ruleBody);
+    return { policies: parseMacFilterPolicies(policyBody), rules: parseMacFilterRules(ruleBody) };
+  }
+
+  /** MACs currently banned from a main SSID. */
+  private bannedMacs(policies: MacFilterPolicy[], rules: MacFilterRule[]): Set<string> {
+    const banned = new Set<string>();
+    for (const main of mainSsidPolicies(policies)) {
+      if (main.mode !== "Ban") continue;
+      for (const rule of rules) {
+        if (rule.interfaceId === main.ssidId) banned.add(rule.mac);
+      }
+    }
+    return banned;
+  }
+
+  private async readDevices(): Promise<Device[]> {
+    await this.prime(VIEW.localNetStatus);
+    const wlanBody = await this.request(this.url("menuData", DATA.wlanClients));
+    this.checkXml(wlanBody);
+    const lanBody = await this.request(this.url("menuData", DATA.lanDevices));
+    this.checkXml(lanBody);
+    const devices = parseDevices(wlanBody, lanBody);
+
+    // Blocked status is decoration on top of the client lists: if the MAC
+    // filter pages fail, devices still show, just without the badge.
+    const banned = await this.readMacFilter()
+      .then(({ policies, rules }) => this.bannedMacs(policies, rules))
+      .catch((e) => {
+        if (e instanceof RouterError && e.code === "session-expired") throw e;
+        return new Set<string>();
+      });
+    const seen = new Set(devices.map((d) => d.mac));
+    for (const device of devices) device.blocked = banned.has(device.mac);
+    for (const mac of banned) {
+      if (!seen.has(mac)) {
+        devices.push({ mac, medium: "wifi", online: false, blocked: true });
+      }
+    }
+    return devices;
+  }
+
+  getOverview(): Promise<Overview> {
+    return this.lock.run(async () => {
+      const status = parseRouterStatus(await this.menuData(VIEW.statusMgr, DATA.routerStatus));
+      const { wan, internet, dns } = parseWanStatus(
+        await this.menuData(VIEW.ethWanStatus, DATA.wanStatus, { TypeUplink: "2", pageType: "1" }),
+      );
+      const devices = await this.readDevices().catch((e) => {
+        if (e instanceof RouterError && e.code === "session-expired") throw e;
+        return [] as Device[];
+      });
+
+      return {
+        identity: {
+          model: status.model ?? "ZXHN",
+          vendor: "ZTE",
+          firmware: status.firmware,
+          hardware: status.hardware,
+        },
+        uptime: status.uptime,
+        cpuPercent: status.cpuPercent,
+        memoryPercent: status.memoryPercent,
+        dns,
+        lan: { ip: new URL(this.ctx.baseUrl).hostname },
+        internet: {
+          online: !!internet?.up,
+          publicIp: internet?.ipv4,
+          gateway: internet?.gateway,
+          uptime: internet?.uptime,
+          protocol: internet?.protocol,
+        },
+        wan,
+        deviceCount: devices.filter((d) => d.online).length,
+        fetchedAt: Date.now(),
+      } satisfies Overview;
+    });
+  }
+
+  getDevices(): Promise<Device[]> {
+    return this.lock.run(() => this.readDevices());
+  }
+
+  getWifi(): Promise<WifiNetwork[]> {
+    return this.lock.run(async () => {
+      const body = await this.menuData(VIEW.wlanBasic, DATA.wlanSsidConf);
+      return parseWifiNetworks(body, this.tmpToken);
+    });
+  }
+
+  // ---------------------------------------------------------------- writes
+  // Blocking is implemented through the WLAN MAC filter. The remaining
+  // writes land one at a time, each after proof on real hardware; until
+  // then the UI must hear a clear "not yet".
+
+  private unsupported(what: string): Promise<never> {
+    return Promise.reject(
+      new RouterError(`${what} isn't available for this router in RouterDeck yet.`, "unsupported"),
+    );
+  }
+
+  setDeviceBlocked(macInput: string, blocked: boolean): Promise<void> {
+    return this.lock.run(async () => {
+      const mac = normalizeMac(macInput);
+      if (!mac) throw new RouterError("That device address doesn't look right.", "rejected");
+
+      const { policies, rules } = await this.readMacFilter();
+      const main = mainSsidPolicies(policies);
+      if (!main.length) {
+        throw new RouterError("Blocking devices isn't available for this router in RouterDeck yet.", "unsupported");
+      }
+      // In Allow mode the rule list means the opposite. Flipping the policy
+      // from here would silently change who may join at all, so refuse and
+      // let the user change the mode in the router's own page first.
+      if (main.some((p) => p.mode === "Allow")) {
+        throw new RouterError(
+          "Your Wi-Fi MAC filter is in allow-list mode. Switch it to block-list mode in the router's own page first.",
+          "rejected",
+        );
+      }
+      const mainIds = new Set(main.map((p) => p.ssidId));
+      const own = rules.filter((r) => r.mac === mac && mainIds.has(r.interfaceId));
+
+      if (blocked) {
+        // Rules first, policy last: a rule under a Disabled policy does
+        // nothing, so a failure midway never half-blocks anyone.
+        for (const ssid of main) {
+          if (!own.some((r) => r.interfaceId === ssid.ssidId)) {
+            await this.step(`saving the ${ssid.band} block rule`, () =>
+              this.postMenuData(VIEW.wlanAdvanced, DATA.macFilterRule, buildRuleSaveFields(mac, ssid.ssidId, ssid.band)),
+            );
+          }
+        }
+        if (main.some((p) => p.mode !== "Ban")) {
+          await this.step("switching the MAC filter to block mode", () =>
+            this.postMenuData(VIEW.wlanAdvanced, DATA.macFilterPolicy, buildPolicyFields(policies, mainIds, "Ban")),
+          );
+        }
+      } else {
+        for (const rule of own) {
+          await this.step("removing the block rule", () =>
+            this.postMenuData(VIEW.wlanAdvanced, DATA.macFilterRule, buildRuleDeleteFields(rule.id)),
+          );
+        }
+        // The Ban policy stays: other rules may rely on it, and an empty
+        // ban list blocks nobody.
+      }
+
+      // The firmware answers SUCC even for some no-ops, so read back and
+      // only claim success when the router state actually matches.
+      const after = await this.readMacFilter();
+      const banned = this.bannedMacs(after.policies, after.rules).has(mac);
+      if (banned !== blocked) {
+        throw new RouterError(
+          blocked
+            ? "The router didn't apply the block. Please try again."
+            : "The router didn't lift the block. Please try again.",
+          "rejected",
+        );
+      }
+    });
+  }
+
+  updateWifi(_id: string, _patch: WifiPatch): Promise<void> {
+    return this.unsupported("Changing Wi-Fi settings");
+  }
+
+  getSiteBlocking(): Promise<SiteBlocking> {
+    return Promise.resolve({ enabled: false, sites: [] });
+  }
+
+  setSiteBlockingEnabled(): Promise<void> {
+    return this.unsupported("Blocking websites");
+  }
+
+  addBlockedSite(): Promise<void> {
+    return this.unsupported("Blocking websites");
+  }
+
+  removeBlockedSite(): Promise<void> {
+    return this.unsupported("Blocking websites");
+  }
+
+  changeAdminPassword(): Promise<void> {
+    return this.unsupported("Changing the router password");
+  }
+
+  reboot(): Promise<void> {
+    return this.unsupported("Restarting the router");
+  }
+}
+
+export const zteZxhn: DriverFactory = {
+  id: "zte-zxhn",
+  name: "ZTE ZXHN fiber",
+  knownModels: ["ZTE ZXHN F679L / F670L GPON ONTs"],
+  beta: true,
+  probe(_ctx, home) {
+    const model = probeModel(home.body);
+    if (model) {
+      return Promise.resolve({ confidence: 0.95, model, defaultUsername: "admin" });
+    }
+    if (/loginData|_tag=login_entry/i.test(home.body) && /zte|zxhn/i.test(home.body)) {
+      return Promise.resolve({ confidence: 0.6, model: "ZXHN", defaultUsername: "admin" });
+    }
+    return Promise.resolve(null);
+  },
+  create: (ctx) => new ZteZxhnDriver(ctx),
+};

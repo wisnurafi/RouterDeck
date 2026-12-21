@@ -7,17 +7,17 @@ import { realtekBoa } from "./realtek-boa";
 import { starlink } from "./starlink";
 import { tozed } from "./tozed";
 import { zteGoform } from "./zte-goform";
+import { zteZxhn } from "./zte-zxhn";
 
 /**
  * Registry of supported router families. Add a new brand by implementing
  * DriverFactory (see docs/ADDING_A_ROUTER.md) and listing it here.
  */
-export const DRIVERS: DriverFactory[] = [realtekBoa, huaweiHiLink, zteGoform, tozed, starlink];
+export const DRIVERS: DriverFactory[] = [realtekBoa, huaweiHiLink, zteGoform, zteZxhn, tozed, starlink];
 
 /** Shown on the landing page so people know what's coming. */
 export const ROADMAP = [
   { name: "Huawei EchoLife fiber (HG8145 / EG8145)", isps: "SLT-Mobitel, Dialog Fiber" },
-  { name: "ZTE ZXHN fiber (F670L / F660)", isps: "SLT-Mobitel" },
   { name: "TP-Link Archer / Deco", isps: "Any ISP" },
 ];
 

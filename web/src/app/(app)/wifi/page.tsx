@@ -48,6 +48,9 @@ function NetworkCard({ n, others, onShare }: { n: WifiNetwork; others: WifiNetwo
     success: (on) => `${n.band} Wi-Fi is ${on ? "on" : "off"}.`,
   });
 
+  // Drivers that cannot write Wi-Fi yet report editable=false; the card
+  // then shows the current name and password without offering dead edits.
+  const canEdit = n.editable.ssid || n.editable.password;
   const ssidErr = !ssid.trim() ? "Name can't be empty" : new TextEncoder().encode(ssid).length > 32 ? "Max 32 characters" : null;
   const pwErr = pw && (pw.length < 8 || pw.length > 63) ? "Use 8 to 63 characters" : null;
   const dirty = ssid !== n.ssid || pw !== (n.password ?? "");
@@ -80,28 +83,30 @@ function NetworkCard({ n, others, onShare }: { n: WifiNetwork; others: WifiNetwo
         <Switch
           size="lg"
           checked={n.enabled}
-          disabled={toggle.isPending}
+          disabled={toggle.isPending || !n.editable.enabled}
           label={`${n.band} Wi-Fi`}
           onChange={(v) => (v ? toggle.mutate(true) : setConfirmOff(true))}
         />
       </div>
 
       <form onSubmit={submit} className="space-y-4 p-5 sm:p-6">
-        <Field label="Network name" htmlFor={`ssid-${n.id}`} error={ssidErr}>
-          <Input id={`ssid-${n.id}`} value={ssid} onChange={(e) => setSsid(e.target.value)} maxLength={32} autoComplete="off" spellCheck={false} />
+        <Field label="Network name" htmlFor={`ssid-${n.id}`} error={canEdit ? ssidErr : null}>
+          <Input id={`ssid-${n.id}`} value={ssid} onChange={(e) => setSsid(e.target.value)} maxLength={32} autoComplete="off" spellCheck={false} disabled={!n.editable.ssid} />
         </Field>
-        <Field label="Password" htmlFor={`pw-${n.id}`} error={pwErr}>
+        <Field label="Password" htmlFor={`pw-${n.id}`} error={canEdit ? pwErr : null}>
           <div className="flex gap-2">
             <div className="flex-1">
-              <PasswordInput id={`pw-${n.id}`} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" spellCheck={false} placeholder="No password (open network)" />
+              <PasswordInput id={`pw-${n.id}`} value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" spellCheck={false} placeholder="No password (open network)" disabled={!n.editable.password} />
             </div>
-            <Button type="button" variant="secondary" size="lg" className="h-11 shrink-0 px-3.5" onClick={() => setPw(generateWifiPassword())} title="Generate a strong password">
-              <Sparkles className="size-[18px]" />
-              <span className="hidden sm:inline">Generate</span>
-            </Button>
+            {n.editable.password && (
+              <Button type="button" variant="secondary" size="lg" className="h-11 shrink-0 px-3.5" onClick={() => setPw(generateWifiPassword())} title="Generate a strong password">
+                <Sparkles className="size-[18px]" />
+                <span className="hidden sm:inline">Generate</span>
+              </Button>
+            )}
           </div>
         </Field>
-        <StrengthBar pw={pw} />
+        {canEdit && <StrengthBar pw={pw} />}
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-muted">
           <span className="flex items-center gap-1.5">
@@ -110,14 +115,14 @@ function NetworkCard({ n, others, onShare }: { n: WifiNetwork; others: WifiNetwo
           {n.channel && <span>Channel {n.channel}</span>}
         </div>
 
-        {pwChanged && others.length > 0 && (
+        {canEdit && pwChanged && others.length > 0 && (
           <label className="flex cursor-pointer items-center gap-2.5 text-[13.5px]">
             <input type="checkbox" checked={both} onChange={(e) => setBoth(e.target.checked)} className="size-4 rounded accent-[var(--color-brand-600)]" />
             Use this password for the {others.map((o) => o.band).join(" & ")} network too
           </label>
         )}
 
-        {dirty && (
+        {canEdit && dirty && (
           <Notice tone="amber" icon={<AlertTriangle />}>
             Devices on this network will disconnect and must reconnect with the new {ssid !== n.ssid && pwChanged ? "name and password" : pwChanged ? "password" : "name"}. If you&apos;re connected over this Wi-Fi, this page will lose the router for a moment.
           </Notice>
@@ -127,23 +132,25 @@ function NetworkCard({ n, others, onShare }: { n: WifiNetwork; others: WifiNetwo
           <Button type="button" variant="ghost" onClick={onShare} disabled={!n.enabled}>
             <QrCode className="size-4" /> Share
           </Button>
-          <div className="flex gap-2">
-            {dirty && (
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => {
-                  setSsid(n.ssid);
-                  setPw(n.password ?? "");
-                }}
-              >
-                Reset
+          {canEdit && (
+            <div className="flex gap-2">
+              {dirty && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setSsid(n.ssid);
+                    setPw(n.password ?? "");
+                  }}
+                >
+                  Reset
+                </Button>
+              )}
+              <Button type="submit" disabled={!dirty || !!ssidErr || !!pwErr} loading={save.isPending} className="flex-1 sm:flex-none">
+                Save changes
               </Button>
-            )}
-            <Button type="submit" disabled={!dirty || !!ssidErr || !!pwErr} loading={save.isPending} className="flex-1 sm:flex-none">
-              Save changes
-            </Button>
-          </div>
+            </div>
+          )}
         </div>
       </form>
 
