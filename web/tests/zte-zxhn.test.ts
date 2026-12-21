@@ -1,0 +1,137 @@
+// Fixtures follow the ZTE ZXHN Lua/XML shapes documented for the F670L
+// family; values are synthetic. The AES vector was computed from the
+// documented getEncode formula with tmp token "st987654321".
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  decodeEncodedField,
+  extractToken,
+  parseDevices,
+  parseRouterStatus,
+  parseWanStatus,
+  parseWifiNetworks,
+  probeModel,
+  sha256Hex,
+  xmlErrorValue,
+} from "../src/lib/drivers/zte-zxhn-protocol.ts";
+
+const ok = "<IF_ERRORSTR>SUCC</IF_ERRORSTR>";
+
+test("probeModel reads the login banner", () => {
+  assert.equal(probeModel("<div>Welcome to F679L. Please login.</div>"), "F679L");
+  assert.equal(probeModel("<div>Welcome to F670L. Please login.</div>"), "F670L");
+  assert.equal(probeModel("<div>Some other router</div>"), undefined);
+});
+
+test("login password hash is SHA256(password + challenge)", async () => {
+  assert.equal(
+    await sha256Hex("admin" + "12345678"),
+    "3c8872c094682f4c3fcdffdab80a8d351dbeee9b31a29e6ea092b51cf473e732",
+  );
+});
+
+test("extractToken handles JS assignment, hex escapes and XML", () => {
+  assert.equal(extractToken('var _sessionTOKEN = "abc123";', "_sessionTOKEN"), "abc123");
+  assert.equal(extractToken(String.raw`var _sessionTmpToken = "\x73\x74\x39";`, "_sessionTmpToken"), "st9");
+  assert.equal(
+    extractToken("<ajax_response_xml_root><_sessionTOKEN>xmltok</_sessionTOKEN></ajax_response_xml_root>", "_sessionTOKEN"),
+    "xmltok",
+  );
+  assert.equal(extractToken("<html>no token</html>", "_sessionTOKEN"), undefined);
+});
+
+test("xmlErrorValue surfaces SessionTimeout", () => {
+  assert.equal(
+    xmlErrorValue("<ajax_response_xml_root><IF_ERRORSTR>SessionTimeout</IF_ERRORSTR></ajax_response_xml_root>"),
+    "SessionTimeout",
+  );
+  assert.equal(xmlErrorValue(`<ajax_response_xml_root>${ok}</ajax_response_xml_root>`), "SUCC");
+});
+
+test("decodeEncodedField decrypts the getEncode AES vector", async () => {
+  assert.equal(await decodeEncodedField("6cbEzpP8P5IeInRSYK0Xew==", "st987654321"), "ExamplePass24G!");
+  assert.equal(await decodeEncodedField("not-base64!!", "st987654321"), undefined);
+});
+
+const WLAN_CLIENTS = `<ajax_response_xml_root>${ok}<OBJ_WLAN_AD_ID>
+<Instance><ParaName>AliasName</ParaName><ParaValue>DEV.WIFI.AP1</ParaValue><ParaName>HostName</ParaName><ParaValue>Phone</ParaValue><ParaName>RSSI</ParaName><ParaValue>-65</ParaValue><ParaName>TxRate</ParaName><ParaValue>150000</ParaValue><ParaName>IPAddress</ParaName><ParaValue>192.168.1.20</ParaValue><ParaName>IPV6Address</ParaName><ParaValue></ParaValue><ParaName>MACAddress</ParaName><ParaValue>02:00:00:00:02:01</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP5.AD2</ParaValue><ParaName>AliasName</ParaName><ParaValue>SSID5</ParaValue><ParaName>HostName</ParaName><ParaValue>Laptop</ParaValue><ParaName>RSSI</ParaName><ParaValue>-52</ParaValue><ParaName>TxRate</ParaName><ParaValue>292000</ParaValue><ParaName>IPAddress</ParaName><ParaValue>192.168.1.21</ParaValue><ParaName>MACAddress</ParaName><ParaValue>02:00:00:00:02:02</ParaValue></Instance>
+</OBJ_WLAN_AD_ID></ajax_response_xml_root>`;
+
+const LAN_DEVICES = `<ajax_response_xml_root>${ok}<OBJ_ACCESSDEV_ID>
+<Instance><ParaName>HostName</ParaName><ParaValue>Desktop</ParaValue><ParaName>IPAddress</ParaName><ParaValue>192.168.1.10</ParaValue><ParaName>MACAddress</ParaName><ParaValue>02:00:00:00:01:01</ParaValue><ParaName>AliasName</ParaName><ParaValue>LAN1</ParaValue></Instance>
+<Instance><ParaName>HostName</ParaName><ParaValue>Phone</ParaValue><ParaName>IPAddress</ParaName><ParaValue>192.168.1.20</ParaValue><ParaName>MACAddress</ParaName><ParaValue>02:00:00:00:02:01</ParaValue></Instance>
+</OBJ_ACCESSDEV_ID></ajax_response_xml_root>`;
+
+test("parseDevices merges wired and Wi-Fi, Wi-Fi wins on duplicate MAC", () => {
+  const devices = parseDevices(WLAN_CLIENTS, LAN_DEVICES);
+  assert.equal(devices.length, 3);
+  const phone = devices.find((d) => d.hostname === "Phone");
+  assert.equal(phone?.medium, "wifi");
+  assert.equal(phone?.band, "2.4GHz");
+  assert.equal(phone?.signal, -65);
+  assert.equal(phone?.linkMbps, 150);
+  const laptop = devices.find((d) => d.hostname === "Laptop");
+  assert.equal(laptop?.band, "5GHz");
+  const desktop = devices.find((d) => d.hostname === "Desktop");
+  assert.equal(desktop?.medium, "wired");
+});
+
+const SSID_CONF = `<ajax_response_xml_root>${ok}
+<OBJ_WLANAP_ID>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP1</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD1</ParaValue><ParaName>Alias</ParaName><ParaValue>SSID1</ParaValue><ParaName>Enable</ParaName><ParaValue>1</ParaValue><ParaName>ESSID</ParaName><ParaValue>HomeWiFi</ParaValue><ParaName>ESSIDHideEnable</ParaName><ParaValue>0</ParaValue><ParaName>BeaconType</ParaName><ParaValue>11i</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP2</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD1</ParaValue><ParaName>Alias</ParaName><ParaValue>SSID2</ParaValue><ParaName>Enable</ParaName><ParaValue>0</ParaValue><ParaName>ESSID</ParaName><ParaValue>HomeWiFi_Guest</ParaValue><ParaName>ESSIDHideEnable</ParaName><ParaValue>0</ParaValue><ParaName>BeaconType</ParaName><ParaValue>WPAand11i</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP5</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD2</ParaValue><ParaName>Alias</ParaName><ParaValue>SSID5</ParaValue><ParaName>Enable</ParaName><ParaValue>1</ParaValue><ParaName>ESSID</ParaName><ParaValue>HomeWiFi_5G</ParaValue><ParaName>ESSIDHideEnable</ParaName><ParaValue>1</ParaValue><ParaName>BeaconType</ParaName><ParaValue>11iandWPA3</ParaValue></Instance>
+</OBJ_WLANAP_ID>
+<OBJ_WLANSETTING_ID>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.RD1</ParaValue><ParaName>Band</ParaName><ParaValue>2.4GHz</ParaValue><ParaName>RadioStatus</ParaName><ParaValue>1</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.RD2</ParaValue><ParaName>Band</ParaName><ParaValue>5GHz</ParaValue><ParaName>RadioStatus</ParaName><ParaValue>0</ParaValue></Instance>
+</OBJ_WLANSETTING_ID>
+<OBJ_WLANPSK_ID>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP1.PSK1</ParaValue><ParaName>KeyPassphrase</ParaName><ParaValue>6cbEzpP8P5IeInRSYK0Xew==</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP5.PSK1</ParaValue><ParaName>KeyPassphrase</ParaName><ParaValue>RXhhbXBsZVBhc3M1RyE=</ParaValue></Instance>
+</OBJ_WLANPSK_ID>
+<encode>KeyPassphrase</encode>
+</ajax_response_xml_root>`;
+
+test("parseWifiNetworks picks the main SSID per band and decodes passwords", async () => {
+  const networks = await parseWifiNetworks(SSID_CONF, "st987654321");
+  assert.equal(networks.length, 2);
+  assert.equal(networks[0].band, "2.4GHz");
+  assert.equal(networks[0].ssid, "HomeWiFi");
+  assert.equal(networks[0].password, "ExamplePass24G!");
+  assert.equal(networks[0].security, "WPA2-Personal");
+  assert.equal(networks[0].editable.ssid, false);
+  assert.equal(networks[1].band, "5GHz");
+  assert.equal(networks[1].ssid, "HomeWiFi_5G");
+  assert.equal(networks[1].password, "ExamplePass5G!");
+  assert.equal(networks[1].hidden, true);
+  assert.equal(networks[1].security, "WPA2/WPA3-Personal");
+  assert.equal(networks[1].enabled, false);
+});
+
+test("parseWifiNetworks never surfaces undecodable ciphertext as the password", async () => {
+  const networks = await parseWifiNetworks(SSID_CONF, "wrong-token");
+  assert.equal(networks[0].password, undefined);
+});
+
+test("parseRouterStatus and parseWanStatus map the overview fields", () => {
+  const status = parseRouterStatus(
+    `<ajax_response_xml_root>${ok}<OBJ_DEVINFO_ID><Instance><ParaName>ModelName</ParaName><ParaValue>F679L</ParaValue><ParaName>HardwareVer</ParaName><ParaValue>V9.0</ParaValue><ParaName>SoftwareVer</ParaName><ParaValue>V9.0.10P1N1</ParaValue></Instance></OBJ_DEVINFO_ID><OBJ_CPUMEMUSAGE_ID><Instance><ParaName>CpuUsage1</ParaName><ParaValue>12</ParaValue><ParaName>CpuUsage2</ParaName><ParaValue>8</ParaValue><ParaName>MemUsage</ParaName><ParaValue>41</ParaValue></Instance></OBJ_CPUMEMUSAGE_ID><OBJ_POWERONTIME_ID><Instance><ParaName>PowerOnTime</ParaName><ParaValue>93784</ParaValue></Instance></OBJ_POWERONTIME_ID></ajax_response_xml_root>`,
+  );
+  assert.equal(status.model, "F679L");
+  assert.equal(status.cpuPercent, 10);
+  assert.equal(status.memoryPercent, 41);
+  assert.equal(status.uptime, "1d 2h 3m");
+
+  const { wan, internet, dns } = parseWanStatus(
+    `<ajax_response_xml_root>${ok}<ID_WAN_COMFIG><Instance><ParaName>WANCName</ParaName><ParaValue>1_INTERNET_R_VID_100</ParaValue><ParaName>Addressingtype</ParaName><ParaValue>DHCP</ParaValue><ParaName>ConnStatus</ParaName><ParaValue>Connected</ParaValue><ParaName>IPAddress</ParaName><ParaValue>198.51.100.42</ParaValue><ParaName>GateWay</ParaName><ParaValue>198.51.100.1</ParaValue><ParaName>DNS1</ParaName><ParaValue>1.1.1.1</ParaValue><ParaName>DNS2</ParaName><ParaValue>0.0.0.0</ParaValue><ParaName>UpTime</ParaName><ParaValue>86400</ParaValue></Instance><Instance><ParaName>WANCName</ParaName><ParaValue>2_VOICE_R_VID_200</ParaValue><ParaName>linkMode</ParaName><ParaValue>PPP</ParaValue><ParaName>ConnStatus</ParaName><ParaValue>Unconfigured</ParaValue><ParaName>IPAddress</ParaName><ParaValue>0.0.0.0</ParaValue></Instance></ID_WAN_COMFIG></ajax_response_xml_root>`,
+  );
+  assert.equal(wan.length, 2);
+  assert.equal(internet?.kind, "internet");
+  assert.equal(internet?.up, true);
+  assert.equal(internet?.vlan, "100");
+  assert.deepEqual(dns, ["1.1.1.1"]);
+  assert.equal(wan[1].kind, "voice");
+  assert.equal(wan[1].ipv4, undefined);
+});
