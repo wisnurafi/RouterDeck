@@ -167,11 +167,25 @@ class ZteZxhnDriver implements RouterDriver {
     }
     // Surface the firmware's own reason; a bare "refused" once hid whether
     // a write failed on parameters, privilege, or something else entirely.
-    const reason = value.replace(/[<>]/g, "").trim().slice(0, 120);
+    const param = body.match(/<IF_ERRORPARAM>([\s\S]*?)<\/IF_ERRORPARAM>/)?.[1]?.trim();
+    const detail = param && param !== "SUCC" ? `${value}, ${param}` : value;
+    const reason = detail.replace(/[<>]/g, "").trim().slice(0, 120);
     throw new RouterError(
       reason ? `The router refused that request (${reason}).` : "The router refused that request.",
       "rejected",
     );
+  }
+
+  /** Names the failing write step; firmware reasons alone ("FAIL") don't. */
+  private async step(what: string, run: () => Promise<void>): Promise<void> {
+    try {
+      await run();
+    } catch (e) {
+      if (e instanceof RouterError && e.code === "rejected") {
+        throw new RouterError(`${e.message} (while ${what})`, e.code);
+      }
+      throw e;
+    }
   }
 
   /** Fetches the owning menuView page; menuData answers only after this. */
@@ -458,15 +472,21 @@ class ZteZxhnDriver implements RouterDriver {
         // nothing, so a failure midway never half-blocks anyone.
         for (const ssid of main) {
           if (!own.some((r) => r.interfaceId === ssid.ssidId)) {
-            await this.postMenuData(VIEW.wlanAdvanced, DATA.macFilterRule, buildRuleSaveFields(mac, ssid.ssidId));
+            await this.step(`saving the ${ssid.band} block rule`, () =>
+              this.postMenuData(VIEW.wlanAdvanced, DATA.macFilterRule, buildRuleSaveFields(mac, ssid.ssidId, ssid.band)),
+            );
           }
         }
         if (main.some((p) => p.mode !== "Ban")) {
-          await this.postMenuData(VIEW.wlanAdvanced, DATA.macFilterPolicy, buildPolicyFields(policies, mainIds, "Ban"));
+          await this.step("switching the MAC filter to block mode", () =>
+            this.postMenuData(VIEW.wlanAdvanced, DATA.macFilterPolicy, buildPolicyFields(policies, mainIds, "Ban")),
+          );
         }
       } else {
         for (const rule of own) {
-          await this.postMenuData(VIEW.wlanAdvanced, DATA.macFilterRule, buildRuleDeleteFields(rule.id));
+          await this.step("removing the block rule", () =>
+            this.postMenuData(VIEW.wlanAdvanced, DATA.macFilterRule, buildRuleDeleteFields(rule.id)),
+          );
         }
         // The Ban policy stays: other rules may rely on it, and an empty
         // ban list blocks nobody.

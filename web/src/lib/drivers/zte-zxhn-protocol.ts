@@ -599,12 +599,14 @@ export function buildPolicyFields(
   return fields;
 }
 
-export function buildRuleSaveFields(mac: string, interfaceId: string): FormField[] {
+export function buildRuleSaveFields(mac: string, interfaceId: string, band?: string): FormField[] {
   return [
     ["IF_ACTION", "Apply"],
     ["_InstID", "-1"],
     ["MACAddress", mac.toUpperCase()],
-    ["Name", "RouterDeck"],
+    // One rule per main SSID; identical names across bands can be refused
+    // as duplicates, so the band is part of the name.
+    ["Name", band ? `RouterDeck-${band}` : "RouterDeck"],
     ["Interface", interfaceId],
   ];
 }
