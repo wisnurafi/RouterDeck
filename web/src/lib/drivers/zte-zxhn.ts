@@ -35,6 +35,7 @@ import {
   parseMacFilterRules,
   parseMainWifiConfigs,
   parseParentControls,
+  parsePonOptical,
   parseRouterStatus,
   parseWanStatus,
   parseWifiNetworks,
@@ -81,6 +82,7 @@ const VIEW = {
   wlanBasic: "wlanBasic",
   wlanAdvanced: "wlanAdvanced",
   parentCtrl: "parentCtrl",
+  ponOpticalInfo: "ponopticalinfo",
 } as const;
 
 const DATA = {
@@ -93,6 +95,7 @@ const DATA = {
   macFilterPolicy: "wlan_macfilteraclpolicy_lua.lua",
   macFilterRule: "wlan_macfilterrule_lua.lua",
   parentCtrl: "firewall_parentctrl_lua.lua",
+  opticalInfo: "optical_info_lua.lua",
 } as const;
 
 interface LoginEntry {
@@ -121,7 +124,7 @@ class ZteZxhnDriver implements RouterDriver {
     scheduledBlocking: true,
     adminPassword: false,
     reboot: false,
-    fiber: false,
+    fiber: true,
     advanced: false,
   };
   private lock = new Mutex();
@@ -130,6 +133,7 @@ class ZteZxhnDriver implements RouterDriver {
   private integCheck?: boolean;
   private setEncode?: boolean;
   private rsaPem?: string;
+  private fiberCache?: { at: number; value: Overview["fiber"] };
 
   constructor(private ctx: DriverContext) {}
 
@@ -362,6 +366,7 @@ class ZteZxhnDriver implements RouterDriver {
         this.integCheck = undefined;
         this.setEncode = undefined;
         this.rsaPem = undefined;
+        this.fiberCache = undefined;
         await this.ctx.transport.resetSession?.(this.ctx.baseUrl).catch(() => undefined);
       }
     });
@@ -427,6 +432,27 @@ class ZteZxhnDriver implements RouterDriver {
     return devices;
   }
 
+  /**
+   * PON optical telemetry, cached for a minute. Firmware that gates this
+   * behind a superadmin account answers with a denial (often dressed as
+   * SessionTimeout); that means "no fiber data", never a failed overview.
+   * The status and WAN reads earlier in the same overview already proved
+   * the session is alive.
+   */
+  private async readFiber(): Promise<Overview["fiber"]> {
+    if (this.fiberCache && Date.now() - this.fiberCache.at < 60_000) {
+      return this.fiberCache.value;
+    }
+    let value: Overview["fiber"];
+    try {
+      value = parsePonOptical(await this.menuData(VIEW.ponOpticalInfo, DATA.opticalInfo));
+    } catch {
+      value = undefined;
+    }
+    this.fiberCache = { at: Date.now(), value };
+    return value;
+  }
+
   getOverview(): Promise<Overview> {
     return this.lock.run(async () => {
       const status = parseRouterStatus(await this.menuData(VIEW.statusMgr, DATA.routerStatus));
@@ -437,6 +463,7 @@ class ZteZxhnDriver implements RouterDriver {
         if (e instanceof RouterError && e.code === "session-expired") throw e;
         return [] as Device[];
       });
+      const fiber = await this.readFiber();
 
       return {
         identity: {
@@ -458,6 +485,7 @@ class ZteZxhnDriver implements RouterDriver {
           protocol: internet?.protocol,
         },
         wan,
+        fiber,
         deviceCount: devices.filter((d) => d.online).length,
         fetchedAt: Date.now(),
       } satisfies Overview;

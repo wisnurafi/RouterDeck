@@ -24,6 +24,7 @@ import {
   parseMacFilterRules,
   parseMainWifiConfigs,
   parseParentControls,
+  parsePonOptical,
   parseRouterStatus,
   parseWanStatus,
   parseWifiNetworks,
@@ -154,6 +155,14 @@ test("parseRouterStatus and parseWanStatus map the overview fields", () => {
   assert.deepEqual(dns, ["1.1.1.1"]);
   assert.equal(wan[1].kind, "voice");
   assert.equal(wan[1].ipv4, undefined);
+
+  // F679L names the internet connection INET and lists the TR-069
+  // management connection first; the management IP must never win.
+  const f679l = parseWanStatus(
+    `<ajax_response_xml_root>${ok}<ID_WAN_COMFIG><Instance><ParaName>WANCName</ParaName><ParaValue>2_TR069_MNG_R_VID_69</ParaValue><ParaName>ConnStatus</ParaName><ParaValue>Connected</ParaValue><ParaName>IPAddress</ParaName><ParaValue>10.8.0.2</ParaValue></Instance><Instance><ParaName>WANCName</ParaName><ParaValue>1_INET_R_VID_111</ParaValue><ParaName>ConnStatus</ParaName><ParaValue>Connected</ParaValue><ParaName>IPAddress</ParaName><ParaValue>100.97.0.2</ParaValue></Instance></ID_WAN_COMFIG></ajax_response_xml_root>`,
+  );
+  assert.equal(f679l.internet?.name, "1_INET_R_VID_111");
+  assert.equal(f679l.internet?.ipv4, "100.97.0.2");
 });
 
 const MAC_POLICY = `<ajax_response_xml_root>${ok}
@@ -379,4 +388,22 @@ test("parental schedule parses and builds the page's exact fields", () => {
     ),
     true,
   );
+});
+
+test("PON optical telemetry parses, empty answers stay undefined", () => {
+  const body = `<ajax_response_xml_root>${ok}
+<OBJ_PON_OPTICALPARA_ID>
+<Instance><ParaName>RxPower</ParaName><ParaValue>-21.42</ParaValue><ParaName>TxPower</ParaName><ParaValue>2.31</ParaValue><ParaName>Temp</ParaName><ParaValue>46.5</ParaValue></Instance>
+</OBJ_PON_OPTICALPARA_ID>
+<OBJ_GPONREGSTATUS_ID>
+<Instance><ParaName>RegStatus</ParaName><ParaValue>5</ParaValue></Instance>
+</OBJ_GPONREGSTATUS_ID>
+</ajax_response_xml_root>`;
+  assert.deepEqual(parsePonOptical(body), {
+    rxPowerDbm: -21.42,
+    txPowerDbm: 2.31,
+    temperatureC: 46.5,
+    status: "O5 Operation",
+  });
+  assert.equal(parsePonOptical(`<ajax_response_xml_root>${ok}</ajax_response_xml_root>`), undefined);
 });
