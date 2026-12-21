@@ -155,6 +155,14 @@ test("parseRouterStatus and parseWanStatus map the overview fields", () => {
   assert.deepEqual(dns, ["1.1.1.1"]);
   assert.equal(wan[1].kind, "voice");
   assert.equal(wan[1].ipv4, undefined);
+
+  // F679L names the internet connection INET and lists the TR-069
+  // management connection first; the management IP must never win.
+  const f679l = parseWanStatus(
+    `<ajax_response_xml_root>${ok}<ID_WAN_COMFIG><Instance><ParaName>WANCName</ParaName><ParaValue>2_TR069_MNG_R_VID_69</ParaValue><ParaName>ConnStatus</ParaName><ParaValue>Connected</ParaValue><ParaName>IPAddress</ParaName><ParaValue>10.8.0.2</ParaValue></Instance><Instance><ParaName>WANCName</ParaName><ParaValue>1_INET_R_VID_111</ParaValue><ParaName>ConnStatus</ParaName><ParaValue>Connected</ParaValue><ParaName>IPAddress</ParaName><ParaValue>100.97.0.2</ParaValue></Instance></ID_WAN_COMFIG></ajax_response_xml_root>`,
+  );
+  assert.equal(f679l.internet?.name, "1_INET_R_VID_111");
+  assert.equal(f679l.internet?.ipv4, "100.97.0.2");
 });
 
 const MAC_POLICY = `<ajax_response_xml_root>${ok}

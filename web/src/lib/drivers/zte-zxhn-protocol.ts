@@ -417,7 +417,7 @@ export function parseWanStatus(body: string): WanStatus {
       ? "voice"
       : /iptv|tv/i.test(name)
         ? "iptv"
-        : /internet/i.test(name)
+        : /internet|inet/i.test(name)
           ? "internet"
           : "other";
     return {
@@ -431,7 +431,11 @@ export function parseWanStatus(body: string): WanStatus {
       vlan: name.match(/VID_(\d+)/i)?.[1],
     } satisfies WanConnection;
   });
-  const internet = wan.find((w) => w.kind === "internet") ?? wan.find((w) => w.up);
+  // The TR-069 management connection is never the internet connection,
+  // even when it is the only one reporting Connected.
+  const internet =
+    wan.find((w) => w.kind === "internet") ??
+    wan.find((w) => w.up && !/tr069|mng|management/i.test(w.name));
   const fields = internet ? rows[wan.indexOf(internet)] : undefined;
   const dns = [fields?.DNS1, fields?.DNS2, fields?.DNS3]
     .map(clean)
