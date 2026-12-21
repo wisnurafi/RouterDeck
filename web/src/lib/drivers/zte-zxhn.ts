@@ -200,7 +200,8 @@ class ZteZxhnDriver implements RouterDriver {
     try {
       return await run();
     } catch (e) {
-      if (e instanceof RouterError) {
+      // At most two labels: the innermost step and its caller.
+      if (e instanceof RouterError && e.message.split("(while ").length <= 2) {
         throw new RouterError(`${e.message} (while ${what})`, e.code);
       }
       throw e;
@@ -230,7 +231,7 @@ class ZteZxhnDriver implements RouterDriver {
    * and, on IntegCheck firmware, the Check header over the exact body.
    */
   private async postMenuData(view: string, tag: string, fields: readonly FormField[]): Promise<void> {
-    await this.prime(view);
+    await this.step(`priming the ${view} page`, () => this.prime(view));
     if (!this.sessionToken || this.integCheck === undefined) {
       // The shell page carries both the fresh token and commConf.
       const shell = await this.request(`${this.ctx.baseUrl}/`);
@@ -249,12 +250,14 @@ class ZteZxhnDriver implements RouterDriver {
       headers.Check = await integrityCheckHeader(body, this.rsaPem ?? FALLBACK_RSA_PEM);
     }
     const params = new URLSearchParams({ _type: "menuData", _tag: tag });
-    const reply = await this.request(`${this.ctx.baseUrl}/?${params.toString()}`, {
-      method: "POST",
-      body,
-      headers,
+    await this.step(`posting to ${tag}`, async () => {
+      const reply = await this.request(`${this.ctx.baseUrl}/?${params.toString()}`, {
+        method: "POST",
+        body,
+        headers,
+      });
+      this.checkXml(reply);
     });
-    this.checkXml(reply);
   }
 
   // ---------------------------------------------------------------- session
