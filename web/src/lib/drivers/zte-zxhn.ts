@@ -192,12 +192,15 @@ class ZteZxhnDriver implements RouterDriver {
     );
   }
 
-  /** Names the failing write step; firmware reasons alone ("FAIL") don't. */
-  private async step(what: string, run: () => Promise<void>): Promise<void> {
+  /**
+   * Names the failing step; firmware reasons alone ("FAIL", a bare
+   * session-expired) don't say where a write actually stopped.
+   */
+  private async step<T>(what: string, run: () => Promise<T>): Promise<T> {
     try {
-      await run();
+      return await run();
     } catch (e) {
-      if (e instanceof RouterError && e.code === "rejected") {
+      if (e instanceof RouterError) {
         throw new RouterError(`${e.message} (while ${what})`, e.code);
       }
       throw e;
@@ -533,7 +536,7 @@ class ZteZxhnDriver implements RouterDriver {
 
   /** Radio on/off for the band the given main SSID sits on. */
   private async setRadioEnabled(id: string, enabled: boolean): Promise<void> {
-    const { configs } = await this.readMainWifi();
+    const { configs } = await this.step("reading the Wi-Fi config", () => this.readMainWifi());
     const config = configs.find((c) => c.id === id);
     if (!config) {
       throw new RouterError("That Wi-Fi network wasn't found on the router.", "rejected");
@@ -546,7 +549,7 @@ class ZteZxhnDriver implements RouterDriver {
     }
     const readRadio = async () =>
       parseWifiRadioConfig(await this.menuData(VIEW.wlanBasic, DATA.wlanRadio));
-    const radioConfig = await readRadio();
+    const radioConfig = await this.step("reading the radio state", readRadio);
     const fields = buildWifiRadioFields(radioConfig, config.radioId, enabled);
     if (!fields) {
       throw new RouterError("That Wi-Fi radio wasn't found on the router.", "rejected");
@@ -562,7 +565,9 @@ class ZteZxhnDriver implements RouterDriver {
     for (let attempt = 0; attempt < 5; attempt++) {
       await new Promise((r) => setTimeout(r, 2000));
       const after = await readRadio().catch((e) => {
-        if (e instanceof RouterError && e.code === "session-expired") throw e;
+        if (e instanceof RouterError && e.code === "session-expired") {
+          throw new RouterError(`${e.message} (while verifying the radio switch)`, e.code);
+        }
         return null;
       });
       if (!after) continue;
