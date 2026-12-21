@@ -582,18 +582,15 @@ class ZteZxhnDriver implements RouterDriver {
       );
     } catch (e) {
       if (e instanceof RouterError) {
-        const pageFields = [
-          ...new Set(
-            this.lastPrimeBody.match(
-              /[A-Za-z_][A-Za-z0-9_]*(?:AdOnOff|OnOffMode|TimerEnable|RadioStatus)[A-Za-z0-9_]*/g,
-            ) ?? [],
-          ),
-        ]
-          .filter((name) => !name.startsWith("div_") && !name.startsWith("fillData_"))
-          .slice(0, 8)
-          .join(" ")
-          .slice(0, 130);
-        throw new RouterError(`[page: ${pageFields || "none"}] ${e.message}`, e.code);
+        const page = this.lastPrimeBody;
+        const windows: string[] = [];
+        for (let at = page.indexOf("WlanBasicAdOnOff"); at >= 0 && windows.length < 6; ) {
+          windows.push(page.slice(Math.max(0, at - 40), at + 220).replace(/\s+/g, " "));
+          at = page.indexOf("WlanBasicAdOnOff", at + 1);
+        }
+        const snippet =
+          windows.find((w) => /submit|apply|post/i.test(w)) ?? windows[1] ?? windows[0] ?? "none";
+        throw new RouterError(`[tpl: ${snippet.slice(0, 380)}] ${e.message}`, e.code);
       }
       throw e;
     }
