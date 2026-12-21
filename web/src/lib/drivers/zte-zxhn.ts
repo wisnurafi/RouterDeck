@@ -136,8 +136,15 @@ class ZteZxhnDriver implements RouterDriver {
       timeoutMs: 20000,
     });
     if (res.status >= 400) throw new RouterError(`The router answered ${res.status}.`, "unknown");
-    this.sessionToken = extractToken(res.body, "_sessionTOKEN") ?? this.sessionToken;
+    // The rotating token pages hand out is _sessionTmpToken; the plain
+    // _sessionTOKEN assignment can be stale, and posting it gets
+    // "This page has expired" from the firmware. Prefer the tmp value
+    // for writes too, falling back to the plain one.
     this.tmpToken = extractToken(res.body, "_sessionTmpToken") ?? this.tmpToken;
+    this.sessionToken =
+      extractToken(res.body, "_sessionTmpToken") ??
+      extractToken(res.body, "_sessionTOKEN") ??
+      this.sessionToken;
     // The login page also matches the plaintext-shell shape; it must not
     // downgrade what an authenticated shell already established.
     const crypto = probeModel(res.body) ? undefined : detectShellCrypto(res.body);
