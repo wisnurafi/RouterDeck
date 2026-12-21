@@ -178,12 +178,16 @@ class ZteZxhnDriver implements RouterDriver {
   private checkXml(body: string): void {
     const value = xmlErrorValue(body);
     if (!value || value === "SUCC") return;
+    const param = body.match(/<IF_ERRORPARAM>([\s\S]*?)<\/IF_ERRORPARAM>/)?.[1]?.trim();
     if (/sessiontimeout/i.test(value)) {
-      throw new RouterError("Your router session expired. Please sign in again.", "session-expired");
+      const detail = param && param !== "SUCC" ? ` (${param.replace(/[<>]/g, "").trim().slice(0, 80)})` : "";
+      throw new RouterError(
+        `Your router session expired. Please sign in again.${detail}`,
+        "session-expired",
+      );
     }
     // Surface the firmware's own reason; a bare "refused" once hid whether
     // a write failed on parameters, privilege, or something else entirely.
-    const param = body.match(/<IF_ERRORPARAM>([\s\S]*?)<\/IF_ERRORPARAM>/)?.[1]?.trim();
     const detail = param && param !== "SUCC" ? `${value}, ${param}` : value;
     const reason = detail.replace(/[<>]/g, "").trim().slice(0, 120);
     throw new RouterError(
@@ -569,7 +573,8 @@ class ZteZxhnDriver implements RouterDriver {
 
     // No re-prime here: the radio read just primed wlanBasic, and this
     // Apply follows that read directly.
-    await this.step(`turning the ${config.band} radio ${enabled ? "on" : "off"}`, () =>
+    const summary = fields.map(([k, v]) => `${k}=${v}`).join(" ");
+    await this.step(`turning the ${config.band} radio ${enabled ? "on" : "off"} [${summary}]`, () =>
       this.postMenuData(VIEW.wlanBasic, DATA.wlanRadio, fields, { prime: false }),
     );
 
