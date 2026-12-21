@@ -5,12 +5,15 @@ import { useState } from "react";
 import { PageHeader } from "@/components/app-shell";
 import { Ipv6Notice } from "@/components/ipv6-notice";
 import { Button, Card, CardHeader, cn, EmptyState, Input, Notice, Skeleton, Switch } from "@/components/ui";
+import { ScheduledBlockingCard } from "@/components/scheduled-blocking";
 import { qk, useRouterAction, useSiteBlocking } from "@/lib/queries";
+import { useSession } from "@/lib/session";
 import { groupOf, sitesFor } from "@/lib/site-groups";
 
 const SUGGESTIONS = ["tiktok.com", "youtube.com", "facebook.com", "instagram.com", "netflix.com", "roblox.com"];
 
 export default function ProtectionPage() {
+  const caps = useSession((s) => s.driver?.capabilities);
   const { data, isLoading, error } = useSiteBlocking();
   const [site, setSite] = useState("");
 
@@ -60,14 +63,18 @@ export default function ProtectionPage() {
 
   return (
     <>
-      <PageHeader title="Protection" description="Block websites for everyone on your network." />
-      <Ipv6Notice what="websites" />
-      {error && (
+      <PageHeader
+        title="Protection"
+        description={caps?.siteBlocking ? "Block websites for everyone on your network." : "Block devices on a schedule."}
+      />
+      {caps?.siteBlocking && <Ipv6Notice what="websites" />}
+      {error && caps?.siteBlocking && (
         <Notice tone="red" className="mb-4">
           {(error as Error).message}
         </Notice>
       )}
 
+      {caps?.siteBlocking && (
       <Card>
         <CardHeader
           icon={
@@ -130,11 +137,16 @@ export default function ProtectionPage() {
           )}
         </div>
       </Card>
+      )}
 
-      <p className="mt-4 flex items-start gap-2 px-1 text-[12.5px] leading-relaxed text-muted">
-        <Info className="mt-0.5 size-3.5 shrink-0" />
-        Blocking is done by your router and applies to every device. Some apps use other addresses or encrypted DNS, so this may not stop everything inside apps. Blocking the device itself is the most reliable option.
-      </p>
+      {caps?.scheduledBlocking && <ScheduledBlockingCard />}
+
+      {caps?.siteBlocking && (
+        <p className="mt-4 flex items-start gap-2 px-1 text-[12.5px] leading-relaxed text-muted">
+          <Info className="mt-0.5 size-3.5 shrink-0" />
+          Blocking is done by your router and applies to every device. Some apps use other addresses or encrypted DNS, so this may not stop everything inside apps. Blocking the device itself is the most reliable option.
+        </p>
+      )}
     </>
   );
 }

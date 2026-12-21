@@ -156,7 +156,7 @@ export default function SettingsPage() {
       <Card className="mb-5 p-2 lg:hidden">
         {[
           { href: "/speed-test/", label: "Speed test", icon: Gauge, show: true },
-          { href: "/protection/", label: "Protection · block websites", icon: ShieldCheck, show: !!caps?.siteBlocking },
+          { href: "/protection/", label: caps?.scheduledBlocking && !caps?.siteBlocking ? "Protection · scheduled blocks" : "Protection · block websites", icon: ShieldCheck, show: !!(caps?.siteBlocking || caps?.scheduledBlocking) },
           { href: "/advanced/", label: "All router settings", icon: SlidersHorizontal, show: !!caps?.advanced && advanced },
         ]
           .filter((l) => l.show)

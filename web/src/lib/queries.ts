@@ -11,6 +11,7 @@ export const qk = {
   devices: ["devices"] as const,
   wifi: ["wifi"] as const,
   sites: ["sites"] as const,
+  schedules: ["schedules"] as const,
   access: ["access"] as const,
   ipv6: ["ipv6"] as const,
 };
@@ -56,6 +57,16 @@ export function useSiteBlocking() {
     queryFn: () => driver!.getSiteBlocking(),
     enabled: !!driver && driver.capabilities.siteBlocking,
     staleTime: 60_000,
+  });
+}
+
+export function useScheduledBlocks() {
+  const driver = useDriver();
+  return useQuery({
+    queryKey: qk.schedules,
+    queryFn: () => driver!.getScheduledBlocks!(),
+    enabled: !!driver?.getScheduledBlocks,
+    staleTime: 30_000,
   });
 }
 

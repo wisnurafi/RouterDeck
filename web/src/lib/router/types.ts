@@ -152,11 +152,28 @@ export interface SiteBlocking {
   sites: BlockedSite[];
 }
 
+/** One scheduled internet block for a single device (parental control). */
+export interface ScheduledBlock {
+  id: string; // driver-specific rule id
+  name: string;
+  mac: string; // normalized aa:bb:cc:dd:ee:ff
+  enabled: boolean;
+  /** Days the block applies, 0 = Sunday .. 6 = Saturday. */
+  days: number[];
+  /** "HH:MM" 24h, router local time. */
+  start: string;
+  end: string;
+}
+
+export type ScheduledBlockInput = Omit<ScheduledBlock, "id">;
+
 export interface DriverCapabilities {
   devices: boolean;
   blockDevices: boolean;
   wifi: boolean;
   siteBlocking: boolean;
+  /** Scheduled per-device internet blocks (parental controls). */
+  scheduledBlocking?: boolean;
   adminPassword: boolean;
   reboot: boolean;
   fiber: boolean;
@@ -233,6 +250,10 @@ export interface RouterDriver {
   setSiteBlockingEnabled(enabled: boolean): Promise<void>;
   addBlockedSite(pattern: string): Promise<void>;
   removeBlockedSite(id: string): Promise<void>;
+  getScheduledBlocks?(): Promise<ScheduledBlock[]>;
+  addScheduledBlock?(input: ScheduledBlockInput): Promise<void>;
+  updateScheduledBlock?(id: string, input: ScheduledBlockInput): Promise<void>;
+  removeScheduledBlock?(id: string): Promise<void>;
   changeAdminPassword(current: string, next: string): Promise<void>;
   reboot(): Promise<void>;
   /**

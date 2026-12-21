@@ -4,6 +4,8 @@ import type {
   DriverFactory,
   Overview,
   RouterDriver,
+  ScheduledBlock,
+  ScheduledBlockInput,
   SiteBlocking,
   WifiNetwork,
   WifiPatch,
@@ -11,6 +13,7 @@ import type {
 import { RouterError } from "../router/types";
 import { Mutex } from "../router/util";
 import {
+  buildParentControlFields,
   buildPolicyFields,
   buildRuleDeleteFields,
   buildRuleSaveFields,
@@ -31,6 +34,7 @@ import {
   parseMacFilterPolicies,
   parseMacFilterRules,
   parseMainWifiConfigs,
+  parseParentControls,
   parseRouterStatus,
   parseWanStatus,
   parseWifiNetworks,
@@ -76,6 +80,7 @@ const VIEW = {
   statusMgr: "statusMgr",
   wlanBasic: "wlanBasic",
   wlanAdvanced: "wlanAdvanced",
+  parentCtrl: "parentCtrl",
 } as const;
 
 const DATA = {
@@ -87,6 +92,7 @@ const DATA = {
   wlanRadio: "wlan_wlanbasiconoff_lua.lua",
   macFilterPolicy: "wlan_macfilteraclpolicy_lua.lua",
   macFilterRule: "wlan_macfilterrule_lua.lua",
+  parentCtrl: "firewall_parentctrl_lua.lua",
 } as const;
 
 interface LoginEntry {
@@ -112,6 +118,7 @@ class ZteZxhnDriver implements RouterDriver {
     blockScope: "wifi" as const,
     wifi: true,
     siteBlocking: false,
+    scheduledBlocking: true,
     adminPassword: false,
     reboot: false,
     fiber: false,
@@ -714,6 +721,78 @@ class ZteZxhnDriver implements RouterDriver {
           : "The new Wi-Fi settings were sent, but RouterDeck couldn't reconnect to verify them. If the name or password changed, reconnect your devices and refresh.",
         "rejected",
       );
+    });
+  }
+
+  private async readScheduledBlocks(): Promise<ScheduledBlock[]> {
+    const body = await this.step("reading scheduled blocks", () =>
+      this.menuData(VIEW.parentCtrl, DATA.parentCtrl),
+    );
+    return parseParentControls(body);
+  }
+
+  private validateScheduledBlock(input: ScheduledBlockInput): ScheduledBlockInput {
+    const mac = normalizeMac(input.mac);
+    if (!mac) throw new RouterError("That device address doesn't look right.", "validation");
+    const name = input.name.trim();
+    if (!name || new TextEncoder().encode(name).length > 32) {
+      throw new RouterError("Give the schedule a name of up to 32 bytes.", "validation");
+    }
+    const days = [...new Set(input.days)].filter((d) => d >= 0 && d <= 6).sort();
+    if (days.length === 0) throw new RouterError("Pick at least one day.", "validation");
+    const validClock = (v: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+    if (!validClock(input.start) || !validClock(input.end) || input.start === input.end) {
+      throw new RouterError("Pick a start and end time that differ.", "validation");
+    }
+    return { ...input, mac, name, days };
+  }
+
+  private async writeScheduledBlock(
+    action: "Apply" | "Delete",
+    id: string,
+    input: ScheduledBlockInput,
+  ): Promise<void> {
+    await this.step(`${action === "Delete" ? "deleting" : "saving"} the schedule`, () =>
+      this.postMenuData(VIEW.parentCtrl, DATA.parentCtrl, buildParentControlFields(action, id, input)),
+    );
+    // The firmware answers SUCC for some no-ops; only the readback counts.
+    const rules = await this.readScheduledBlocks();
+    const present =
+      action === "Delete"
+        ? rules.some((r) => r.id === id)
+        : rules.some(
+            (r) =>
+              (id === "-1" || r.id === id) &&
+              r.mac === input.mac &&
+              r.name === input.name &&
+              r.enabled === input.enabled &&
+              r.start === input.start &&
+              r.end === input.end &&
+              r.days.join() === input.days.join(),
+          );
+    if (action === "Delete" ? present : !present) {
+      throw new RouterError("The router didn't keep that schedule change.", "rejected");
+    }
+  }
+
+  getScheduledBlocks(): Promise<ScheduledBlock[]> {
+    return this.lock.run(() => this.readScheduledBlocks());
+  }
+
+  addScheduledBlock(input: ScheduledBlockInput): Promise<void> {
+    return this.lock.run(() => this.writeScheduledBlock("Apply", "-1", this.validateScheduledBlock(input)));
+  }
+
+  updateScheduledBlock(id: string, input: ScheduledBlockInput): Promise<void> {
+    return this.lock.run(() => this.writeScheduledBlock("Apply", id, this.validateScheduledBlock(input)));
+  }
+
+  removeScheduledBlock(id: string): Promise<void> {
+    return this.lock.run(async () => {
+      const rule = (await this.readScheduledBlocks()).find((r) => r.id === id);
+      if (!rule) return;
+      const { id: _id, ...input } = rule;
+      await this.writeScheduledBlock("Delete", id, input);
     });
   }
 
