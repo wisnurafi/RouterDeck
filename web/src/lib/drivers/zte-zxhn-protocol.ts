@@ -281,6 +281,8 @@ export function isPskBeacon(beaconType?: string): boolean {
 export interface MainWifiConfig {
   id: string;
   band: Band;
+  /** Radio instance this SSID sits on, e.g. DEV.WIFI.RD1. */
+  radioId: string;
   /** Raw OBJ_WLANAP_ID fields, preserved verbatim on write. */
   fields: Fields;
   pskId: string;
@@ -322,6 +324,7 @@ export function parseMainWifiConfigs(body: string): MainWifiConfig[] {
     configs.push({
       id,
       band,
+      radioId: f.WLANViewName || (band === "5GHz" ? "DEV.WIFI.RD2" : "DEV.WIFI.RD1"),
       fields: f,
       pskId: psk?.id ?? `${id}.PSK1`,
       rawPassword: psk?.raw,
@@ -363,9 +366,10 @@ export async function parseWifiNetworks(body: string, tmpToken?: string): Promis
       password: await decodeWifiPassword(config, tmpToken),
       security: securityLabel(f),
       hidden: f.ESSIDHideEnable === "1",
-      // SSID/password writes are proven for PSK networks; the radio
-      // on/off toggle is a separate write that does not exist yet.
-      editable: { ssid: editable, password: editable, enabled: false },
+      // SSID/password writes need a PSK network. The radio toggle only
+      // makes sense while the SSID itself is enabled: turning the radio
+      // on cannot revive a disabled SSID, so the switch stays locked.
+      editable: { ssid: editable, password: editable, enabled: f.Enable === "1" },
     });
   }
   return networks;
@@ -752,5 +756,72 @@ export function buildWifiUpdateFields(
   if (f.MaxUserNum !== undefined) fields.push(["MaxUserNum", f.MaxUserNum]);
   fields.push(["KeyPassphrase", passphrase]);
   if (encodeValue) fields.push(["encode", encodeValue]);
+  return fields;
+}
+
+// ----------------------------------------------------------- radio on/off
+// wlan_wlanbasiconoff_lua.lua carries both radios plus the radio sleep
+// schedule in one Apply. Toggling one band resends the other band and
+// the schedule exactly as read, so neither is disturbed.
+
+export interface WifiRadio {
+  id: string;
+  band: Band;
+  enabled: boolean;
+}
+
+export interface WifiRadioConfig {
+  radios: WifiRadio[];
+  timerEnable: string;
+  timeStartHour: string;
+  timeStartMin: string;
+  timeEndHour: string;
+  timeEndMin: string;
+}
+
+export function parseWifiRadioConfig(body: string): WifiRadioConfig {
+  const timer = xmlInstances(body, "OBJ_WLANTIMECFG_ID")[0] ?? {};
+  const time = xmlInstances(body, "OBJ_WLANTIME_ID")[0] ?? {};
+  const radios: WifiRadio[] = [];
+  for (const f of xmlInstances(body, "OBJ_WLANSETTING_ID")) {
+    const id = f._InstID?.trim();
+    if (!id) continue;
+    radios.push({
+      id,
+      band: f.Band === "5GHz" || id === "DEV.WIFI.RD2" ? "5GHz" : "2.4GHz",
+      enabled: f.RadioStatus === "1",
+    });
+  }
+  return {
+    radios,
+    timerEnable: timer.TimerEnable === "1" ? "1" : "0",
+    timeStartHour: time.TimeStartHour || "6",
+    timeStartMin: time.TimeStartMin || "0",
+    timeEndHour: time.TimeEndHour || "0",
+    timeEndMin: time.TimeEndMin || "0",
+  };
+}
+
+/** Radio toggle Apply; null when the target radio is not in the config. */
+export function buildWifiRadioFields(
+  config: WifiRadioConfig,
+  targetRadioId: string,
+  enabled: boolean,
+): FormField[] | null {
+  if (!config.radios.some((r) => r.id === targetRadioId)) return null;
+  const fields: FormField[] = [
+    ["IF_ACTION", "Apply"],
+    ["RadioStatus", ""],
+    ["TimerEnable", config.timerEnable],
+  ];
+  config.radios.forEach((radio, i) => {
+    fields.push([`_InstID_${i}`, radio.id]);
+    fields.push([`Band_${i}`, radio.band]);
+    fields.push([`RadioStatus_${i}`, (radio.id === targetRadioId ? enabled : radio.enabled) ? "1" : "0"]);
+  });
+  fields.push(["TimeStartHour", config.timeStartHour]);
+  fields.push(["TimeStartMin", config.timeStartMin]);
+  fields.push(["TimeEndHour", config.timeEndHour]);
+  fields.push(["TimeEndMin", config.timeEndMin]);
   return fields;
 }
