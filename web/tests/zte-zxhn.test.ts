@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { constants, generateKeyPairSync, privateDecrypt } from "node:crypto";
 import {
+  buildParentControlFields,
   buildPolicyFields,
   buildRuleDeleteFields,
   buildRuleSaveFields,
@@ -17,10 +18,12 @@ import {
   extractToken,
   integrityCheckHeader,
   mainSsidPolicies,
+  maskDays,
   parseDevices,
   parseMacFilterPolicies,
   parseMacFilterRules,
   parseMainWifiConfigs,
+  parseParentControls,
   parseRouterStatus,
   parseWanStatus,
   parseWifiNetworks,
@@ -341,4 +344,39 @@ test("radio toggle preserves the other band and the sleep schedule", () => {
       "&Btn_cancel_WlanBasicAdConf=&Btn_apply_WlanBasicAdConf=",
   );
   assert.equal(buildWifiRadioFields(config, "DEV.WIFI.RD9", true), null);
+});
+
+const PARENT_CONF = `<ajax_response_xml_root>${ok}
+<OBJ_PARENT_CONTROL_ID>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.PCUser1</ParaValue><ParaName>Enable</ParaName><ParaValue>0</ParaValue><ParaName>Name</ParaName><ParaValue>Bedtime</ParaValue><ParaName>ChildId</ParaName><ParaValue>92:62:96:1C:C0:87</ParaValue><ParaName>Week</ParaName><ParaValue>64</ParaValue><ParaName>StartHour</ParaName><ParaValue>3</ParaValue><ParaName>StartMin</ParaName><ParaValue>0</ParaValue><ParaName>EndHour</ParaName><ParaValue>4</ParaValue><ParaName>EndMin</ParaName><ParaValue>59</ParaValue><ParaName>FilterMode</ParaName><ParaValue>NotAllowed</ParaValue></Instance>
+</OBJ_PARENT_CONTROL_ID>
+</ajax_response_xml_root>`;
+
+test("parental schedule parses and builds the page's exact fields", () => {
+  const rules = parseParentControls(PARENT_CONF);
+  assert.deepEqual(rules, [
+    {
+      id: "DEV.PCUser1",
+      name: "Bedtime",
+      mac: "92:62:96:1c:c0:87",
+      enabled: false,
+      days: [0],
+      start: "03:00",
+      end: "04:59",
+    },
+  ]);
+  assert.deepEqual(maskDays(127), [0, 1, 2, 3, 4, 5, 6]);
+  const { id: _id, ...input } = rules[0];
+  assert.equal(
+    encodeFormBody(buildParentControlFields("Apply", "-1", input)),
+    "IF_ACTION=Apply&Enable=0&_InstID=-1&ChildId=92%3A62%3A96%3A1c%3Ac0%3A87&Week=64" +
+      "&Name=Bedtime&StartHour=3&StartMin=0&EndHour=4&EndMin=59&FilterMode=NotAllowed" +
+      "&Btn_cancel_ParentCtrl=&Btn_apply_ParentCtrl=",
+  );
+  assert.equal(
+    encodeFormBody(buildParentControlFields("Delete", rules[0].id, input)).startsWith(
+      "IF_ACTION=Delete&Enable=0&_InstID=DEV.PCUser1&",
+    ),
+    true,
+  );
 });

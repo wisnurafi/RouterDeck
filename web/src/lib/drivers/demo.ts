@@ -1,4 +1,4 @@
-import type { AccessControl, AccessMode, Device, DriverFactory, GuestWifi, GuestWifiConfig, Overview, RouterDriver, SiteBlocking, WifiNetwork, WifiPatch } from "../router/types";
+import type { AccessControl, AccessMode, Device, DriverFactory, GuestWifi, GuestWifiConfig, Overview, RouterDriver, ScheduledBlock, ScheduledBlockInput, SiteBlocking, WifiNetwork, WifiPatch } from "../router/types";
 import { RouterError } from "../router/types";
 import { normalizeMac, sleep } from "../router/util";
 
@@ -17,6 +17,7 @@ interface DemoState {
   guests?: (GuestWifi | undefined)[];
   allowed?: string[];
   sites: SiteBlocking;
+  schedules?: ScheduledBlock[];
   bootedAt: number;
 }
 
@@ -60,7 +61,7 @@ function fmtUptime(ms: number) {
 class DemoDriver implements RouterDriver {
   readonly id = "demo";
   readonly name = "Demo router";
-  readonly capabilities = { devices: true, blockDevices: true, wifi: true, siteBlocking: true, adminPassword: true, reboot: true, fiber: true };
+  readonly capabilities = { devices: true, blockDevices: true, wifi: true, siteBlocking: true, scheduledBlocking: true, adminPassword: true, reboot: true, fiber: true };
   private s = load();
   private get loggedIn() {
     try {
@@ -228,6 +229,28 @@ class DemoDriver implements RouterDriver {
   async removeBlockedSite(id: string) {
     await this.lag(600);
     this.s.sites.sites = this.s.sites.sites.filter((x) => x.id !== id);
+    this.save();
+  }
+
+  async getScheduledBlocks() {
+    await this.lag();
+    return structuredClone(this.s.schedules ?? []);
+  }
+  async addScheduledBlock(input: ScheduledBlockInput) {
+    await this.lag(700);
+    const schedules = this.s.schedules ?? [];
+    schedules.push({ ...input, id: `demo-${Date.now()}` });
+    this.s.schedules = schedules;
+    this.save();
+  }
+  async updateScheduledBlock(id: string, input: ScheduledBlockInput) {
+    await this.lag(700);
+    this.s.schedules = (this.s.schedules ?? []).map((r) => (r.id === id ? { ...input, id } : r));
+    this.save();
+  }
+  async removeScheduledBlock(id: string) {
+    await this.lag(600);
+    this.s.schedules = (this.s.schedules ?? []).filter((r) => r.id !== id);
     this.save();
   }
 

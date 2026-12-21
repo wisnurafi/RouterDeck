@@ -16,13 +16,13 @@ import { usePrefs } from "@/lib/preferences";
 import { UpdateBanner } from "./update-banner";
 import { Badge, cn, Spinner, StatusDot } from "./ui";
 
-type NavItem = { href: string; label: string; short?: string; icon: typeof Wifi; cap?: keyof DriverCapabilities; public?: boolean; mobile?: boolean; advanced?: boolean };
+type NavItem = { href: string; label: string; short?: string; icon: typeof Wifi; cap?: keyof DriverCapabilities; capAny?: (keyof DriverCapabilities)[]; public?: boolean; mobile?: boolean; advanced?: boolean };
 
 export const NAV: NavItem[] = [
   { href: "/dashboard/", label: "Home", icon: LayoutGrid, mobile: true },
   { href: "/devices/", label: "Devices", icon: Smartphone, cap: "devices", mobile: true },
   { href: "/wifi/", label: "Wi-Fi", icon: Wifi, cap: "wifi", mobile: true },
-  { href: "/protection/", label: "Protection", icon: ShieldCheck, cap: "siteBlocking" },
+  { href: "/protection/", label: "Protection", icon: ShieldCheck, capAny: ["siteBlocking", "scheduledBlocking"] },
   { href: "/speed-test/", label: "Speed test", short: "Speed", icon: Gauge, public: true, mobile: true },
   { href: "/advanced/", label: "All settings", icon: SlidersHorizontal, cap: "advanced", advanced: true },
   { href: "/settings/", label: "Settings", icon: Settings },
@@ -97,7 +97,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const caps = driver?.capabilities;
-  const items = NAV.filter((n) => (connected ? (!n.cap || caps?.[n.cap]) && (!n.advanced || view === "advanced") : n.public));
+  const items = NAV.filter((n) => (connected ? (!n.cap || caps?.[n.cap]) && (!n.capAny || n.capAny.some((c) => caps?.[c])) && (!n.advanced || view === "advanced") : n.public));
   const mobileItems = connected ? [...items.filter((n) => n.mobile), { href: "/settings/", label: "More", icon: Menu }] : items;
 
   return (

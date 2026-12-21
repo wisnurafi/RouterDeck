@@ -1,4 +1,4 @@
-import type { Band, Device, WanConnection, WifiNetwork } from "../router/types";
+import type { Band, Device, ScheduledBlock, ScheduledBlockInput, WanConnection, WifiNetwork } from "../router/types";
 
 /**
  * Pure protocol helpers for the ZTE ZXHN Lua/XML web UI: XML shapes, token
@@ -719,6 +719,70 @@ export function buildRuleDeleteFields(id: string): FormField[] {
   return [
     ["IF_ACTION", "Delete"],
     ["_InstID", id],
+  ];
+}
+
+// ------------------------------------------------------- parental controls
+// Scheduled per-device blocks on firewall_parentctrl_lua.lua. Week is a
+// 7-bit mask, Sunday in the top bit (Sun=64 .. Sat=1, 127 = every day).
+// The F679L page also serializes its template button names on both Apply
+// and Delete; without them the handler refuses the write.
+
+export function weekMask(days: readonly number[]): number {
+  return days.reduce((mask, day) => (day >= 0 && day <= 6 ? mask | (64 >> day) : mask), 0);
+}
+
+export function maskDays(week: number): number[] {
+  return [0, 1, 2, 3, 4, 5, 6].filter((day) => (week & (64 >> day)) !== 0);
+}
+
+function clock(hour?: string, min?: string): string {
+  const h = Math.min(23, Math.max(0, Number(hour) || 0));
+  const m = Math.min(59, Math.max(0, Number(min) || 0));
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+export function parseParentControls(body: string): ScheduledBlock[] {
+  const rules: ScheduledBlock[] = [];
+  for (const f of xmlInstances(body, "OBJ_PARENT_CONTROL_ID")) {
+    const id = f._InstID?.trim();
+    const mac = normalizeMac(f.ChildId ?? "");
+    if (!id || !mac) continue;
+    rules.push({
+      id,
+      name: clean(f.Name) ?? "",
+      mac,
+      enabled: f.Enable === "1",
+      days: maskDays(Number(f.Week) || 0),
+      start: clock(f.StartHour, f.StartMin),
+      end: clock(f.EndHour, f.EndMin),
+    });
+  }
+  return rules;
+}
+
+/** Apply (id "-1" creates) and Delete share the page's full field set. */
+export function buildParentControlFields(
+  action: "Apply" | "Delete",
+  id: string,
+  input: ScheduledBlockInput,
+): FormField[] {
+  const [startHour, startMin] = input.start.split(":");
+  const [endHour, endMin] = input.end.split(":");
+  return [
+    ["IF_ACTION", action],
+    ["Enable", input.enabled ? "1" : "0"],
+    ["_InstID", id],
+    ["ChildId", input.mac],
+    ["Week", String(weekMask(input.days))],
+    ["Name", input.name],
+    ["StartHour", String(Number(startHour) || 0)],
+    ["StartMin", String(Number(startMin) || 0)],
+    ["EndHour", String(Number(endHour) || 0)],
+    ["EndMin", String(Number(endMin) || 0)],
+    ["FilterMode", "NotAllowed"],
+    ["Btn_cancel_ParentCtrl", ""],
+    ["Btn_apply_ParentCtrl", ""],
   ];
 }
 
