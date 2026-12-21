@@ -585,13 +585,13 @@ class ZteZxhnDriver implements RouterDriver {
         const pageFields = [
           ...new Set(
             this.lastPrimeBody.match(
-              /[A-Za-z_][A-Za-z0-9_]*(?:Mode|Timer|RadioStatus|OnOff|WlanSwitch)[A-Za-z0-9_]*/g,
+              /[A-Za-z_][A-Za-z0-9_]*(?:AdOnOff|OnOffMode|TimerEnable|RadioStatus)[A-Za-z0-9_]*/g,
             ) ?? [],
           ),
         ]
-          .slice(0, 40)
+          .slice(0, 14)
           .join(",");
-        throw new RouterError(`${e.message} [page: ${pageFields || "none"}]`, e.code);
+        throw new RouterError(`[page: ${pageFields || "none"}] ${e.message}`, e.code);
       }
       throw e;
     }
