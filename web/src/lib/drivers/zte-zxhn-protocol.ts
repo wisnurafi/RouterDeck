@@ -153,7 +153,7 @@ export function clean(value?: string): string | undefined {
 
 // Kept local (instead of router/util) so this module stays dependency-free
 // and its fixture tests can run under plain Node type stripping.
-function normalizeMac(input: string): string | null {
+export function normalizeMac(input: string): string | null {
   const hex = input.toLowerCase().replace(/[^0-9a-f]/g, "");
   if (hex.length !== 12) return null;
   return hex.match(/.{2}/g)!.join(":");
@@ -340,4 +340,276 @@ export function parseWanStatus(body: string): WanStatus {
     .map(clean)
     .filter((d): d is string => !!d);
   return { wan, internet, dns };
+}
+
+// ------------------------------------------------------------------ writes
+// menuData POSTs carry an integrity header on firmware with IntegCheck:
+//   Check: RSA-PKCS1v15-encrypt(hex(SHA256(form body))) as base64
+// using the RSA public key the shell page embeds for its own JS. Field
+// order in the body matters because the digest covers the exact bytes.
+
+export type FormField = readonly [string, string];
+
+/** Serializes fields the way the firmware's own JS does (encodeURIComponent). */
+export function encodeFormBody(fields: readonly FormField[]): string {
+  return fields.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+}
+
+export interface ShellCrypto {
+  integCheck: boolean;
+  rsaPem?: string;
+}
+
+/** The RSA public key embedded in the shell page JS, if it carries one. */
+export function extractRsaPem(body: string): string | undefined {
+  const begin = "-----BEGIN PUBLIC KEY-----";
+  const end = "-----END PUBLIC KEY-----";
+  const start = body.indexOf(begin);
+  if (start < 0) return undefined;
+  const stop = body.indexOf(end, start);
+  if (stop < 0) return undefined;
+  return body.slice(start, stop + end.length).replace(/\\r\\n|\\n/g, "\n");
+}
+
+/**
+ * Reads the write-protection flags from a shell/menuView page. Returns
+ * undefined for bodies that say nothing either way (menuData XML, login
+ * JSON), so callers keep whatever an earlier page established. A page that
+ * mentions the crypto machinery without a readable commConf is treated as
+ * protected; a plain ZTE shell without any marker is plaintext firmware.
+ */
+export function detectShellCrypto(body: string): ShellCrypto | undefined {
+  const rsaPem = extractRsaPem(body);
+  const commConf = body.match(/commConf\s*=\s*JSON\.parse\(\s*(['"])([\s\S]*?)\1\s*\)/)?.[2];
+  if (commConf) {
+    try {
+      const flags = JSON.parse(commConf) as Record<string, unknown>;
+      return { integCheck: flags.IntegCheck !== false, rsaPem };
+    } catch {
+      return { integCheck: true, rsaPem };
+    }
+  }
+  if (rsaPem || /setEncode|getEncode|IntegCheck|asyEncode|encodeParaValue/.test(body)) {
+    return { integCheck: true, rsaPem };
+  }
+  if (/_sessionTmpToken|_sessionTOKEN|menuView|menuData|login_entry/.test(body)) {
+    return { integCheck: false };
+  }
+  return undefined;
+}
+
+/**
+ * Fallback for protected firmware whose shell does not expose the key: the
+ * public key ZTE embeds in this UI family's JS. It is a public key, the
+ * same for every unit, and only ever used to encrypt towards the router.
+ */
+export const FALLBACK_RSA_PEM = `-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAodPTerkUVCYmv28SOfRV
+7UKHVujx/HjCUTAWy9l0L5H0JV0LfDudTdMNPEKloZsNam3YrtEnq6jqMLJV4ASb
+1d6axmIgJ636wyTUS99gj4BKs6bQSTUSE8h/QkUYv4gEIt3saMS0pZpd90y6+B/9
+hZxZE/RKU8e+zgRqp1/762TB7vcjtjOwXRDEL0w71Jk9i8VUQ59MR1Uj5E8X3WIc
+fYSK5RWBkMhfaTRM6ozS9Bqhi40xlSOb3GBxCmliCifOJNLoO9kFoWgAIw5hkSIb
+GH+4Csop9Uy8VvmmB+B3ubFLN35qIa5OG5+SDXn4L7FeAA5lRiGxRi8tsWrtew8w
+nwIDAQAB
+-----END PUBLIC KEY-----`;
+
+// WebCrypto cannot do RSAES-PKCS1-v1_5 encryption (only OAEP), and that is
+// the padding the firmware's JSEncrypt uses, so the RSA step is done with
+// BigInt directly: parse the SPKI key, pad, modexp.
+
+interface DerNode {
+  tag: number;
+  value: Uint8Array;
+  children?: DerNode[];
+}
+
+function readDer(bytes: Uint8Array, offset: number): { node: DerNode; next: number } {
+  const tag = bytes[offset];
+  let length = bytes[offset + 1];
+  let pos = offset + 2;
+  if (length & 0x80) {
+    const count = length & 0x7f;
+    length = 0;
+    for (let i = 0; i < count; i++) length = length * 256 + bytes[pos++];
+  }
+  const value = bytes.slice(pos, pos + length);
+  const node: DerNode = { tag, value };
+  if (tag === 0x30) {
+    node.children = [];
+    let inner = 0;
+    while (inner < value.length) {
+      const child = readDer(value, inner);
+      node.children.push(child.node);
+      inner = child.next;
+    }
+  }
+  return { node, next: pos + length };
+}
+
+function bytesToBigInt(bytes: Uint8Array): bigint {
+  let n = 0n;
+  for (const b of bytes) n = (n << 8n) | BigInt(b);
+  return n;
+}
+
+function parseRsaPublicKey(pem: string): { modulus: bigint; exponent: bigint; size: number } {
+  const der = base64ToBytes(pem.replace(/-----[^-]+-----/g, ""));
+  if (!der) throw new Error("Unreadable router RSA key.");
+  // SubjectPublicKeyInfo: SEQUENCE { algorithm, BIT STRING { RSAPublicKey } }
+  const spki = readDer(der, 0).node;
+  const bitString = spki.children?.[1];
+  if (!bitString || bitString.tag !== 0x03) throw new Error("Unreadable router RSA key.");
+  const key = readDer(bitString.value.slice(1), 0).node; // skip unused-bits byte
+  const [modulusNode, exponentNode] = key.children ?? [];
+  if (!modulusNode || !exponentNode) throw new Error("Unreadable router RSA key.");
+  const modulusBytes = modulusNode.value[0] === 0 ? modulusNode.value.slice(1) : modulusNode.value;
+  return {
+    modulus: bytesToBigInt(modulusBytes),
+    exponent: bytesToBigInt(exponentNode.value),
+    size: modulusBytes.length,
+  };
+}
+
+function modPow(base: bigint, exponent: bigint, modulus: bigint): bigint {
+  let result = 1n;
+  let b = base % modulus;
+  let e = exponent;
+  while (e > 0n) {
+    if (e & 1n) result = (result * b) % modulus;
+    b = (b * b) % modulus;
+    e >>= 1n;
+  }
+  return result;
+}
+
+/** RSAES-PKCS1-v1_5 encryption, base64 out, matching JSEncrypt.encrypt. */
+export function rsaEncryptBase64(pem: string, plaintext: string): string {
+  const { modulus, exponent, size } = parseRsaPublicKey(pem);
+  const message = new TextEncoder().encode(plaintext);
+  if (message.length > size - 11) throw new Error("Value too long for the router RSA key.");
+  const padded = new Uint8Array(size);
+  padded[1] = 2;
+  const psLength = size - message.length - 3;
+  const ps = new Uint8Array(psLength);
+  crypto.getRandomValues(ps);
+  for (let i = 0; i < psLength; i++) {
+    while (ps[i] === 0) ps[i] = crypto.getRandomValues(new Uint8Array(1))[0];
+  }
+  padded.set(ps, 2);
+  padded[size - message.length - 1] = 0;
+  padded.set(message, size - message.length);
+  const cipher = modPow(bytesToBigInt(padded), exponent, modulus);
+  const out = new Uint8Array(size);
+  let rest = cipher;
+  for (let i = size - 1; i >= 0; i--) {
+    out[i] = Number(rest & 0xffn);
+    rest >>= 8n;
+  }
+  let bin = "";
+  for (const b of out) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+/** The Check integrity header for one serialized form body. */
+export async function integrityCheckHeader(body: string, pem: string): Promise<string> {
+  return rsaEncryptBase64(pem, await sha256Hex(body));
+}
+
+// ------------------------------------------------------- WLAN MAC filtering
+// Per-SSID policy (Disabled | Ban | Allow) plus MAC rules per SSID.
+// Blocking a device means: a rule for its MAC on each main SSID, with those
+// SSIDs' policy set to Ban. Other SSIDs keep whatever policy they had.
+
+export type MacFilterMode = "Disabled" | "Ban" | "Allow";
+
+export interface MacFilterPolicy {
+  ssidId: string;
+  alias: string;
+  band: Band;
+  mode: MacFilterMode;
+}
+
+export interface MacFilterRule {
+  id: string;
+  mac: string;
+  name: string;
+  interfaceId: string;
+}
+
+export function parseMacFilterPolicies(body: string): MacFilterPolicy[] {
+  const radios = new Map(xmlInstances(body, "OBJ_WLANSETTING_ID").map((f) => [f._InstID, f]));
+  const policies: MacFilterPolicy[] = [];
+  for (const f of xmlInstances(body, "OBJ_WLANAP_ID")) {
+    const ssidId = f._InstID?.trim();
+    if (!ssidId) continue;
+    const ap = Number(ssidId.match(/AP(\d+)/i)?.[1] ?? 0);
+    const radio = radios.get(f.WLANViewName ?? "");
+    const band: Band =
+      radio?.Band === "5GHz" || f.WLANViewName === "DEV.WIFI.RD2" || ap >= 5 ? "5GHz" : "2.4GHz";
+    const raw = (f.ACLPolicy ?? "").toLowerCase();
+    policies.push({
+      ssidId,
+      alias: clean(f.Alias) ?? `SSID${ap || ""}`,
+      band,
+      mode: raw === "ban" ? "Ban" : raw === "allow" ? "Allow" : "Disabled",
+    });
+  }
+  return policies;
+}
+
+export function parseMacFilterRules(body: string): MacFilterRule[] {
+  const rules: MacFilterRule[] = [];
+  for (const f of xmlInstances(body, "OBJ_ACLCFG_ID")) {
+    const id = f._InstID?.trim();
+    const mac = normalizeMac(f.MACAddress ?? "");
+    if (!id || !mac) continue;
+    rules.push({ id, mac, name: clean(f.Name) ?? "", interfaceId: f.Interface?.trim() ?? "" });
+  }
+  return rules;
+}
+
+/** The main SSID per band (AP1/AP5), same choice as the Wi-Fi page. */
+export function mainSsidPolicies(policies: MacFilterPolicy[]): MacFilterPolicy[] {
+  const main: MacFilterPolicy[] = [];
+  for (const band of ["2.4GHz", "5GHz"] as Band[]) {
+    const onBand = policies.filter((p) => p.band === band);
+    const canonical = band === "5GHz" ? "DEV.WIFI.AP5" : "DEV.WIFI.AP1";
+    const pick = onBand.find((p) => p.ssidId === canonical) ?? onBand[0];
+    if (pick) main.push(pick);
+  }
+  return main;
+}
+
+/** Policy write: every SSID is sent, targets change, the rest are preserved. */
+export function buildPolicyFields(
+  policies: MacFilterPolicy[],
+  targetIds: ReadonlySet<string>,
+  mode: MacFilterMode,
+): FormField[] {
+  const fields: FormField[] = [
+    ["IF_ACTION", "Apply"],
+    ["_InstNum", String(policies.length)],
+  ];
+  policies.forEach((p, i) => {
+    fields.push([`_InstID_${i}`, p.ssidId]);
+    fields.push([`ACLPolicy_${i}`, targetIds.has(p.ssidId) ? mode : p.mode]);
+  });
+  return fields;
+}
+
+export function buildRuleSaveFields(mac: string, interfaceId: string): FormField[] {
+  return [
+    ["IF_ACTION", "Apply"],
+    ["_InstID", "-1"],
+    ["MACAddress", mac.toUpperCase()],
+    ["Name", "RouterDeck"],
+    ["Interface", interfaceId],
+  ];
+}
+
+export function buildRuleDeleteFields(id: string): FormField[] {
+  return [
+    ["IF_ACTION", "Delete"],
+    ["_InstID", id],
+  ];
 }

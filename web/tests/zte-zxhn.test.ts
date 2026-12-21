@@ -3,14 +3,25 @@
 // documented getEncode formula with tmp token "st987654321".
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { constants, generateKeyPairSync, privateDecrypt } from "node:crypto";
 import {
+  buildPolicyFields,
+  buildRuleDeleteFields,
+  buildRuleSaveFields,
   decodeEncodedField,
+  detectShellCrypto,
+  encodeFormBody,
   extractToken,
+  integrityCheckHeader,
+  mainSsidPolicies,
   parseDevices,
+  parseMacFilterPolicies,
+  parseMacFilterRules,
   parseRouterStatus,
   parseWanStatus,
   parseWifiNetworks,
   probeModel,
+  rsaEncryptBase64,
   sha256Hex,
   xmlErrorValue,
 } from "../src/lib/drivers/zte-zxhn-protocol.ts";
@@ -134,4 +145,78 @@ test("parseRouterStatus and parseWanStatus map the overview fields", () => {
   assert.deepEqual(dns, ["1.1.1.1"]);
   assert.equal(wan[1].kind, "voice");
   assert.equal(wan[1].ipv4, undefined);
+});
+
+const MAC_POLICY = `<ajax_response_xml_root>${ok}
+<OBJ_WLANSETTING_ID>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.RD1</ParaValue><ParaName>Band</ParaName><ParaValue>2.4GHz</ParaValue><ParaName>RadioStatus</ParaName><ParaValue>1</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.RD2</ParaValue><ParaName>Band</ParaName><ParaValue>5GHz</ParaValue><ParaName>RadioStatus</ParaName><ParaValue>1</ParaValue></Instance>
+</OBJ_WLANSETTING_ID>
+<OBJ_WLANAP_ID>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP1</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD1</ParaValue><ParaName>Alias</ParaName><ParaValue>SSID1</ParaValue><ParaName>ACLPolicy</ParaName><ParaValue>Disabled</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP2</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD1</ParaValue><ParaName>Alias</ParaName><ParaValue>SSID2</ParaValue><ParaName>ACLPolicy</ParaName><ParaValue>Allow</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP5</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD2</ParaValue><ParaName>Alias</ParaName><ParaValue>SSID5</ParaValue><ParaName>ACLPolicy</ParaName><ParaValue>Ban</ParaValue></Instance>
+</OBJ_WLANAP_ID>
+</ajax_response_xml_root>`;
+
+const MAC_RULES = `<ajax_response_xml_root>${ok}<OBJ_ACLCFG_ID>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.ACL1</ParaValue><ParaName>MACAddress</ParaName><ParaValue>02:00:00:00:04:01</ParaValue><ParaName>Name</ParaName><ParaValue>RouterDeck</ParaValue><ParaName>Interface</ParaName><ParaValue>DEV.WIFI.AP5</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.ACL2</ParaValue><ParaName>MACAddress</ParaName><ParaValue>not-a-mac</ParaValue><ParaName>Name</ParaName><ParaValue>Broken</ParaValue><ParaName>Interface</ParaName><ParaValue>DEV.WIFI.AP1</ParaValue></Instance>
+</OBJ_ACLCFG_ID></ajax_response_xml_root>`;
+
+test("MAC filter policies and rules parse, main SSIDs are AP1/AP5", () => {
+  const policies = parseMacFilterPolicies(MAC_POLICY);
+  assert.equal(policies.length, 3);
+  assert.deepEqual(
+    mainSsidPolicies(policies).map((p) => [p.ssidId, p.mode]),
+    [
+      ["DEV.WIFI.AP1", "Disabled"],
+      ["DEV.WIFI.AP5", "Ban"],
+    ],
+  );
+  const rules = parseMacFilterRules(MAC_RULES);
+  assert.equal(rules.length, 1);
+  assert.equal(rules[0].mac, "02:00:00:00:04:01");
+  assert.equal(rules[0].interfaceId, "DEV.WIFI.AP5");
+});
+
+test("policy write preserves untouched SSIDs, rule writes match the wire shape", () => {
+  const policies = parseMacFilterPolicies(MAC_POLICY);
+  const fields = buildPolicyFields(policies, new Set(["DEV.WIFI.AP1", "DEV.WIFI.AP5"]), "Ban");
+  assert.equal(
+    encodeFormBody(fields),
+    "IF_ACTION=Apply&_InstNum=3" +
+      "&_InstID_0=DEV.WIFI.AP1&ACLPolicy_0=Ban" +
+      "&_InstID_1=DEV.WIFI.AP2&ACLPolicy_1=Allow" +
+      "&_InstID_2=DEV.WIFI.AP5&ACLPolicy_2=Ban",
+  );
+  assert.equal(
+    encodeFormBody(buildRuleSaveFields("02:00:00:00:04:01", "DEV.WIFI.AP1")),
+    "IF_ACTION=Apply&_InstID=-1&MACAddress=02%3A00%3A00%3A00%3A04%3A01&Name=RouterDeck&Interface=DEV.WIFI.AP1",
+  );
+  assert.equal(encodeFormBody(buildRuleDeleteFields("DEV.ACL1")), "IF_ACTION=Delete&_InstID=DEV.ACL1");
+});
+
+test("detectShellCrypto reads commConf, markers and plaintext shells", () => {
+  const shell = `<script>var commConf = JSON.parse('{"getEncode":true,"setEncode":true,"IntegCheck":true}');</script>`;
+  assert.equal(detectShellCrypto(shell)?.integCheck, true);
+  const plain = `<script>var commConf = JSON.parse('{"getEncode":false,"setEncode":false,"IntegCheck":false}');</script>`;
+  assert.equal(detectShellCrypto(plain)?.integCheck, false);
+  assert.equal(detectShellCrypto("<script>asyEncode(x)</script>")?.integCheck, true);
+  assert.equal(detectShellCrypto('<script>var _sessionTOKEN = "t";</script>')?.integCheck, false);
+  assert.equal(detectShellCrypto(`<ajax_response_xml_root>${ok}</ajax_response_xml_root>`), undefined);
+});
+
+test("RSA PKCS1 v1.5 encryption round-trips and signs the Check header", async () => {
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pem = publicKey.export({ type: "spki", format: "pem" }) as string;
+  const decrypt = (b64: string) =>
+    privateDecrypt({ key: privateKey, padding: constants.RSA_PKCS1_PADDING }, Buffer.from(b64, "base64")).toString();
+
+  const cipher = rsaEncryptBase64(pem, "hello router");
+  assert.equal(Buffer.from(cipher, "base64").length, 256);
+  assert.equal(decrypt(cipher), "hello router");
+
+  const body = "IF_ACTION=Apply&_sessionTOKEN=tok";
+  assert.equal(decrypt(await integrityCheckHeader(body, pem)), await sha256Hex(body));
 });

@@ -11,15 +11,29 @@ import type {
 import { RouterError } from "../router/types";
 import { Mutex } from "../router/util";
 import {
+  buildPolicyFields,
+  buildRuleDeleteFields,
+  buildRuleSaveFields,
   decodeXmlText,
+  detectShellCrypto,
+  encodeFormBody,
   extractToken,
+  FALLBACK_RSA_PEM,
+  integrityCheckHeader,
+  mainSsidPolicies,
+  normalizeMac,
   parseDevices,
+  parseMacFilterPolicies,
+  parseMacFilterRules,
   parseRouterStatus,
   parseWanStatus,
   parseWifiNetworks,
   probeModel,
   sha256Hex,
   xmlErrorValue,
+  type FormField,
+  type MacFilterPolicy,
+  type MacFilterRule,
 } from "./zte-zxhn-protocol";
 
 /**
@@ -35,9 +49,12 @@ import {
  * its menuData XML endpoint answers, otherwise the router replies
  * SessionTimeout. Every read below primes its view first.
  *
- * This first version is read-only on purpose: overview, devices and Wi-Fi
- * can be read, every write reports as unsupported until it has been proven
- * against real hardware.
+ * Reads (overview, devices, Wi-Fi) are proven on a real F679L. The first
+ * write is device blocking through the WLAN MAC filter; every other write
+ * still reports as unsupported until it has been proven the same way.
+ *
+ * Writes are menuData POSTs. Firmware with IntegCheck wants a Check header
+ * signing the exact form body; the shell page advertises that in commConf.
  */
 
 const VIEW = {
@@ -45,6 +62,7 @@ const VIEW = {
   ethWanStatus: "ethWanStatus",
   statusMgr: "statusMgr",
   wlanBasic: "wlanBasic",
+  wlanAdvanced: "wlanAdvanced",
 } as const;
 
 const DATA = {
@@ -53,6 +71,8 @@ const DATA = {
   lanDevices: "accessdev_landevs_lua.lua",
   wlanClients: "wlan_client_stat_lua.lua",
   wlanSsidConf: "wlan_wlansssidconf_lua.lua",
+  macFilterPolicy: "wlan_macfilteraclpolicy_lua.lua",
+  macFilterRule: "wlan_macfilterrule_lua.lua",
 } as const;
 
 interface LoginEntry {
@@ -72,7 +92,10 @@ class ZteZxhnDriver implements RouterDriver {
   readonly name = "ZTE ZXHN fiber";
   readonly capabilities = {
     devices: true,
-    blockDevices: false,
+    blockDevices: true,
+    // WLAN MAC filtering: a blocked device cannot join the Wi-Fi at all,
+    // and devices on a cable are not affected.
+    blockScope: "wifi" as const,
     wifi: true,
     siteBlocking: false,
     adminPassword: false,
@@ -83,6 +106,8 @@ class ZteZxhnDriver implements RouterDriver {
   private lock = new Mutex();
   private sessionToken?: string;
   private tmpToken?: string;
+  private integCheck?: boolean;
+  private rsaPem?: string;
 
   constructor(private ctx: DriverContext) {}
 
@@ -97,17 +122,29 @@ class ZteZxhnDriver implements RouterDriver {
     return `${this.ctx.baseUrl}/?${params.toString()}`;
   }
 
-  private async request(url: string, init: { method?: "GET" | "POST"; body?: string } = {}): Promise<string> {
+  private async request(
+    url: string,
+    init: { method?: "GET" | "POST"; body?: string; headers?: Record<string, string> } = {},
+  ): Promise<string> {
     const res = await this.ctx.transport.request({
       url,
       method: init.method ?? "GET",
-      headers: init.body ? { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" } : undefined,
+      headers: init.body
+        ? { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8", ...init.headers }
+        : init.headers,
       body: init.body,
       timeoutMs: 20000,
     });
     if (res.status >= 400) throw new RouterError(`The router answered ${res.status}.`, "unknown");
     this.sessionToken = extractToken(res.body, "_sessionTOKEN") ?? this.sessionToken;
     this.tmpToken = extractToken(res.body, "_sessionTmpToken") ?? this.tmpToken;
+    // The login page also matches the plaintext-shell shape; it must not
+    // downgrade what an authenticated shell already established.
+    const crypto = probeModel(res.body) ? undefined : detectShellCrypto(res.body);
+    if (crypto) {
+      this.integCheck = crypto.integCheck;
+      this.rsaPem = crypto.rsaPem ?? this.rsaPem;
+    }
     return res.body;
   }
 
@@ -134,6 +171,38 @@ class ZteZxhnDriver implements RouterDriver {
     const body = await this.request(this.url("menuData", tag, extra));
     this.checkXml(body);
     return body;
+  }
+
+  /**
+   * One menuData write. The caller primes the owning view first; this adds
+   * the rotating session token as the last field and, on IntegCheck
+   * firmware, the Check header over the exact serialized body.
+   */
+  private async postMenuData(tag: string, fields: readonly FormField[]): Promise<void> {
+    if (!this.sessionToken || this.integCheck === undefined) {
+      // The shell page carries both the fresh token and commConf.
+      const shell = await this.request(`${this.ctx.baseUrl}/`);
+      if (probeModel(shell)) {
+        throw new RouterError("Your router session expired. Please sign in again.", "session-expired");
+      }
+    }
+    if (!this.sessionToken) {
+      throw new RouterError("Your router session expired. Please sign in again.", "session-expired");
+    }
+    const body = encodeFormBody([...fields, ["_sessionTOKEN", this.sessionToken]]);
+    const headers: Record<string, string> = {};
+    // Unknown means the shell said nothing readable; protected is the safe
+    // assumption for this UI family, plaintext firmware ignores the header.
+    if (this.integCheck !== false) {
+      headers.Check = await integrityCheckHeader(body, this.rsaPem ?? FALLBACK_RSA_PEM);
+    }
+    const params = new URLSearchParams({ _type: "menuData", _tag: tag });
+    const reply = await this.request(`${this.ctx.baseUrl}/?${params.toString()}`, {
+      method: "POST",
+      body,
+      headers,
+    });
+    this.checkXml(reply);
   }
 
   // ---------------------------------------------------------------- session
@@ -217,6 +286,8 @@ class ZteZxhnDriver implements RouterDriver {
       } finally {
         this.sessionToken = undefined;
         this.tmpToken = undefined;
+        this.integCheck = undefined;
+        this.rsaPem = undefined;
         await this.ctx.transport.resetSession?.(this.ctx.baseUrl).catch(() => undefined);
       }
     });
@@ -235,13 +306,51 @@ class ZteZxhnDriver implements RouterDriver {
 
   // ---------------------------------------------------------------- reads
 
+  private async readMacFilter(): Promise<{ policies: MacFilterPolicy[]; rules: MacFilterRule[] }> {
+    await this.prime(VIEW.wlanAdvanced);
+    const policyBody = await this.request(this.url("menuData", DATA.macFilterPolicy));
+    this.checkXml(policyBody);
+    const ruleBody = await this.request(this.url("menuData", DATA.macFilterRule));
+    this.checkXml(ruleBody);
+    return { policies: parseMacFilterPolicies(policyBody), rules: parseMacFilterRules(ruleBody) };
+  }
+
+  /** MACs currently banned from a main SSID. */
+  private bannedMacs(policies: MacFilterPolicy[], rules: MacFilterRule[]): Set<string> {
+    const banned = new Set<string>();
+    for (const main of mainSsidPolicies(policies)) {
+      if (main.mode !== "Ban") continue;
+      for (const rule of rules) {
+        if (rule.interfaceId === main.ssidId) banned.add(rule.mac);
+      }
+    }
+    return banned;
+  }
+
   private async readDevices(): Promise<Device[]> {
     await this.prime(VIEW.localNetStatus);
     const wlanBody = await this.request(this.url("menuData", DATA.wlanClients));
     this.checkXml(wlanBody);
     const lanBody = await this.request(this.url("menuData", DATA.lanDevices));
     this.checkXml(lanBody);
-    return parseDevices(wlanBody, lanBody);
+    const devices = parseDevices(wlanBody, lanBody);
+
+    // Blocked status is decoration on top of the client lists: if the MAC
+    // filter pages fail, devices still show, just without the badge.
+    const banned = await this.readMacFilter()
+      .then(({ policies, rules }) => this.bannedMacs(policies, rules))
+      .catch((e) => {
+        if (e instanceof RouterError && e.code === "session-expired") throw e;
+        return new Set<string>();
+      });
+    const seen = new Set(devices.map((d) => d.mac));
+    for (const device of devices) device.blocked = banned.has(device.mac);
+    for (const mac of banned) {
+      if (!seen.has(mac)) {
+        devices.push({ mac, medium: "wifi", online: false, blocked: true });
+      }
+    }
+    return devices;
   }
 
   getOverview(): Promise<Overview> {
@@ -275,7 +384,7 @@ class ZteZxhnDriver implements RouterDriver {
           protocol: internet?.protocol,
         },
         wan,
-        deviceCount: devices.length,
+        deviceCount: devices.filter((d) => d.online).length,
         fetchedAt: Date.now(),
       } satisfies Overview;
     });
@@ -293,8 +402,9 @@ class ZteZxhnDriver implements RouterDriver {
   }
 
   // ---------------------------------------------------------------- writes
-  // Not implemented yet: each write lands only after it has been proven on
-  // real ZXHN hardware. Until then the UI must hear a clear "not yet".
+  // Blocking is implemented through the WLAN MAC filter. The remaining
+  // writes land one at a time, each after proof on real hardware; until
+  // then the UI must hear a clear "not yet".
 
   private unsupported(what: string): Promise<never> {
     return Promise.reject(
@@ -302,8 +412,60 @@ class ZteZxhnDriver implements RouterDriver {
     );
   }
 
-  setDeviceBlocked(): Promise<void> {
-    return this.unsupported("Blocking devices");
+  setDeviceBlocked(macInput: string, blocked: boolean): Promise<void> {
+    return this.lock.run(async () => {
+      const mac = normalizeMac(macInput);
+      if (!mac) throw new RouterError("That device address doesn't look right.", "rejected");
+
+      const { policies, rules } = await this.readMacFilter();
+      const main = mainSsidPolicies(policies);
+      if (!main.length) {
+        throw new RouterError("Blocking devices isn't available for this router in RouterDeck yet.", "unsupported");
+      }
+      // In Allow mode the rule list means the opposite. Flipping the policy
+      // from here would silently change who may join at all, so refuse and
+      // let the user change the mode in the router's own page first.
+      if (main.some((p) => p.mode === "Allow")) {
+        throw new RouterError(
+          "Your Wi-Fi MAC filter is in allow-list mode. Switch it to block-list mode in the router's own page first.",
+          "rejected",
+        );
+      }
+      const mainIds = new Set(main.map((p) => p.ssidId));
+      const own = rules.filter((r) => r.mac === mac && mainIds.has(r.interfaceId));
+
+      if (blocked) {
+        // Rules first, policy last: a rule under a Disabled policy does
+        // nothing, so a failure midway never half-blocks anyone.
+        for (const ssid of main) {
+          if (!own.some((r) => r.interfaceId === ssid.ssidId)) {
+            await this.postMenuData(DATA.macFilterRule, buildRuleSaveFields(mac, ssid.ssidId));
+          }
+        }
+        if (main.some((p) => p.mode !== "Ban")) {
+          await this.postMenuData(DATA.macFilterPolicy, buildPolicyFields(policies, mainIds, "Ban"));
+        }
+      } else {
+        for (const rule of own) {
+          await this.postMenuData(DATA.macFilterRule, buildRuleDeleteFields(rule.id));
+        }
+        // The Ban policy stays: other rules may rely on it, and an empty
+        // ban list blocks nobody.
+      }
+
+      // The firmware answers SUCC even for some no-ops, so read back and
+      // only claim success when the router state actually matches.
+      const after = await this.readMacFilter();
+      const banned = this.bannedMacs(after.policies, after.rules).has(mac);
+      if (banned !== blocked) {
+        throw new RouterError(
+          blocked
+            ? "The router didn't apply the block. Please try again."
+            : "The router didn't lift the block. Please try again.",
+          "rejected",
+        );
+      }
+    });
   }
 
   updateWifi(_id: string, _patch: WifiPatch): Promise<void> {
