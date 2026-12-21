@@ -230,8 +230,15 @@ class ZteZxhnDriver implements RouterDriver {
    * the write refused. Adds the rotating session token as the last field
    * and, on IntegCheck firmware, the Check header over the exact body.
    */
-  private async postMenuData(view: string, tag: string, fields: readonly FormField[]): Promise<void> {
-    await this.step(`priming the ${view} page`, () => this.prime(view));
+  private async postMenuData(
+    view: string,
+    tag: string,
+    fields: readonly FormField[],
+    opts: { prime?: boolean } = {},
+  ): Promise<void> {
+    if (opts.prime !== false) {
+      await this.step(`priming the ${view} page`, () => this.prime(view));
+    }
     if (!this.sessionToken || this.integCheck === undefined) {
       // The shell page carries both the fresh token and commConf.
       const shell = await this.request(`${this.ctx.baseUrl}/`);
@@ -560,8 +567,10 @@ class ZteZxhnDriver implements RouterDriver {
     // Already in the wanted state: no write, no radio restart.
     if (radioConfig.radios.find((r) => r.id === config.radioId)?.enabled === enabled) return;
 
+    // No re-prime here: the radio read just primed wlanBasic, and this
+    // Apply follows that read directly.
     await this.step(`turning the ${config.band} radio ${enabled ? "on" : "off"}`, () =>
-      this.postMenuData(VIEW.wlanBasic, DATA.wlanRadio, fields),
+      this.postMenuData(VIEW.wlanBasic, DATA.wlanRadio, fields, { prime: false }),
     );
 
     let reachable = false;

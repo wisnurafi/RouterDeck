@@ -816,7 +816,9 @@ export function buildWifiRadioFields(
   ];
   config.radios.forEach((radio, i) => {
     fields.push([`_InstID_${i}`, radio.id]);
-    fields.push([`Band_${i}`, radio.band]);
+    // The Apply handler expects the band label, whatever spelling the
+    // read XML used for it.
+    fields.push([`Band_${i}`, radio.band.includes("5") ? "5GHz" : "2.4GHz"]);
     fields.push([`RadioStatus_${i}`, (radio.id === targetRadioId ? enabled : radio.enabled) ? "1" : "0"]);
   });
   fields.push(["TimeStartHour", config.timeStartHour]);
