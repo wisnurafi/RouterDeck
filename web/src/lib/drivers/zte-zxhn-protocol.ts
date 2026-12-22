@@ -1,4 +1,4 @@
-import type { Band, Device, Overview, ScheduledBlock, ScheduledBlockInput, WanConnection, WifiNetwork } from "../router/types";
+import type { Band, Device, GuestWifi, Overview, ScheduledBlock, ScheduledBlockInput, WanConnection, WifiNetwork } from "../router/types";
 
 /**
  * Pure protocol helpers for the ZTE ZXHN Lua/XML web UI: XML shapes, token
@@ -278,11 +278,13 @@ export function isPskBeacon(beaconType?: string): boolean {
   return !!beaconType && !/^(none|open|basic|wep)$/i.test(beaconType.trim());
 }
 
-export interface MainWifiConfig {
+export interface WifiSsidConfig {
   id: string;
   band: Band;
   /** Radio instance this SSID sits on, e.g. DEV.WIFI.RD1. */
   radioId: string;
+  /** Whether that radio is on; a disabled radio cannot broadcast the SSID. */
+  radioEnabled: boolean;
   /** Raw OBJ_WLANAP_ID fields, preserved verbatim on write. */
   fields: Fields;
   pskId: string;
@@ -291,13 +293,15 @@ export interface MainWifiConfig {
   passwordEncoded: boolean;
 }
 
-/**
- * The main SSID config per band from wlan_wlansssidconf_lua.lua. AP1/AP5
- * are the main networks; the other slots are extra/guest SSIDs, which
- * RouterDeck handles separately later. Falls back to the first AP on the
- * radio if a firmware numbers them differently.
- */
-export function parseMainWifiConfigs(body: string): MainWifiConfig[] {
+export type MainWifiConfig = WifiSsidConfig;
+
+function apNumber(id: string): number {
+  const n = Number(id.match(/\.AP(\d+)$/i)?.[1]);
+  return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+}
+
+/** Every SSID config from wlan_wlansssidconf_lua.lua, in AP-number order. */
+export function parseWifiSsidConfigs(body: string): WifiSsidConfig[] {
   const radios = new Map(xmlInstances(body, "OBJ_WLANSETTING_ID").map((f) => [f._InstID, f]));
   const pskByAp = new Map<string, { id: string; raw?: string }>();
   for (const f of xmlInstances(body, "OBJ_WLANPSK_ID")) {
@@ -305,33 +309,93 @@ export function parseMainWifiConfigs(body: string): MainWifiConfig[] {
     if (apId && f._InstID) pskByAp.set(apId, { id: f._InstID, raw: f.KeyPassphrase || undefined });
   }
 
-  const apsByBand = new Map<Band, Fields[]>();
-  for (const f of xmlInstances(body, "OBJ_WLANAP_ID")) {
-    const radio = radios.get(f.WLANViewName ?? "");
-    const band: Band = radio?.Band === "5GHz" || f.WLANViewName === "DEV.WIFI.RD2" ? "5GHz" : "2.4GHz";
-    apsByBand.set(band, [...(apsByBand.get(band) ?? []), f]);
-  }
-
   const passwordEncoded = encodedFields(body).has("KeyPassphrase");
+  return xmlInstances(body, "OBJ_WLANAP_ID")
+    .filter((f) => f._InstID)
+    .map((f) => {
+      const radio = radios.get(f.WLANViewName ?? "");
+      const band: Band = radio?.Band === "5GHz" || f.WLANViewName === "DEV.WIFI.RD2" ? "5GHz" : "2.4GHz";
+      const id = f._InstID!;
+      const psk = pskByAp.get(id);
+      return {
+        id,
+        band,
+        radioId: f.WLANViewName || (band === "5GHz" ? "DEV.WIFI.RD2" : "DEV.WIFI.RD1"),
+        radioEnabled: radio?.RadioStatus !== "0",
+        fields: f,
+        pskId: psk?.id ?? `${id}.PSK1`,
+        rawPassword: psk?.raw,
+        passwordEncoded,
+      } satisfies WifiSsidConfig;
+    })
+    .sort((a, b) => apNumber(a.id) - apNumber(b.id) || a.id.localeCompare(b.id));
+}
+
+/**
+ * The main SSID config per band. AP1/AP5 are the main networks on the
+ * F679L (SSID1/SSID5 in the router's own page); falls back to the first
+ * AP on the radio if a firmware numbers them differently.
+ */
+export function parseMainWifiConfigs(body: string): MainWifiConfig[] {
+  const all = parseWifiSsidConfigs(body);
   const configs: MainWifiConfig[] = [];
   for (const band of ["2.4GHz", "5GHz"] as Band[]) {
-    const aps = apsByBand.get(band);
-    if (!aps?.length) continue;
+    const aps = all.filter((c) => c.band === band);
+    if (!aps.length) continue;
     const canonical = band === "5GHz" ? "DEV.WIFI.AP5" : "DEV.WIFI.AP1";
-    const f = aps.find((ap) => ap._InstID === canonical) ?? aps[0];
-    const id = f._InstID ?? band;
-    const psk = pskByAp.get(id);
-    configs.push({
-      id,
-      band,
-      radioId: f.WLANViewName || (band === "5GHz" ? "DEV.WIFI.RD2" : "DEV.WIFI.RD1"),
-      fields: f,
-      pskId: psk?.id ?? `${id}.PSK1`,
-      rawPassword: psk?.raw,
-      passwordEncoded,
-    });
+    configs.push(aps.find((c) => c.id === canonical) ?? aps[0]);
   }
   return configs;
+}
+
+/**
+ * Guest SSID slots: the extra APs beside the main network on each band,
+ * paired by order (F679L: SSID2+SSID6, SSID3+SSID7, SSID4+SSID8). The
+ * router has no dedicated guest menu; these spare SSIDs are the guest
+ * networks, confirmed editable for the unifiber account on a real F679L.
+ */
+export function guestSsidConfigs(body: string): WifiSsidConfig[][] {
+  const mainIds = new Set(parseMainWifiConfigs(body).map((c) => c.id));
+  const all = parseWifiSsidConfigs(body);
+  const extras = (band: Band) => all.filter((c) => c.band === band && !mainIds.has(c.id));
+  const byBand = [extras("2.4GHz"), extras("5GHz")];
+  const slots: WifiSsidConfig[][] = [];
+  for (let i = 0; i < Math.max(byBand[0].length, byBand[1].length); i++) {
+    const slot = byBand.map((list) => list[i]).filter((c): c is WifiSsidConfig => !!c);
+    if (slot.length) slots.push(slot);
+  }
+  return slots;
+}
+
+/** One guest slot as the Guest Pass UI reads it; undefined when absent. */
+export async function parseGuestWifi(
+  body: string,
+  slot: number,
+  tmpToken?: string,
+): Promise<GuestWifi | undefined> {
+  const slots = guestSsidConfigs(body);
+  const configs = slots[slot];
+  if (!configs?.length) return undefined;
+  const broadcasting = configs.filter((c) => c.fields.Enable === "1" && c.radioEnabled);
+  const shown = broadcasting[0] ?? configs[0];
+  const isolation = (broadcasting.length ? broadcasting : configs)
+    .map((c) => c.fields.VapIsolationEnable)
+    .filter((v) => v !== undefined);
+  const maxUserNum = Number(shown.fields.MaxUserNum);
+  return {
+    enabled: broadcasting.length > 0,
+    ssid: shown.fields.ESSID || undefined,
+    password: await decodeWifiPassword(shown, tmpToken),
+    bands: broadcasting.map((c) => c.band),
+    availableBands: configs.map((c) => c.band),
+    isolated: isolation.length ? isolation.every((v) => v === "1") : undefined,
+    // The SSID page sends no isolation or device-limit field (F679L
+    // capture), so RouterDeck reports those values but cannot change them.
+    canIsolate: false,
+    maxDevices: Number.isFinite(maxUserNum) && maxUserNum > 0 ? maxUserNum : undefined,
+    networkSlots: slots.length,
+    slot,
+  };
 }
 
 /** Decodes a stored KeyPassphrase; never returns the ciphertext itself. */
@@ -852,6 +916,58 @@ export function buildWifiUpdateFields(
   if (f.MaxUserNum !== undefined) fields.push(["MaxUserNum", f.MaxUserNum]);
   fields.push(["KeyPassphrase", passphrase]);
   if (encodeValue) fields.push(["encode", encodeValue]);
+  return fields;
+}
+
+/**
+ * Guest SSID Apply, field for field as the F679L's own SSID page sends it
+ * (captured 2026-12-22 for SSID2/AP2, enable and disable alike; only
+ * Enable, ESSID and the passphrase differed). Enabling forces the page's
+ * WPA2-PSK-AES shape so a guest pass never lands on an open network;
+ * disabling preserves the stored name, passphrase and security. The page
+ * also sends re-encoded WEP keys, which the read config cannot reproduce;
+ * omitting them leaves the stored keys untouched, as the proven main
+ * SSID write already does. `passphrase` is setEncode-encrypted when the
+ * firmware asks for it, with `encodeValue` as the RSA-wrapped key seed.
+ */
+export function buildGuestWifiFields(
+  config: WifiSsidConfig,
+  opts: { enabled: boolean; ssid: string; passphrase: string; encodeValue?: string },
+): FormField[] {
+  const f = config.fields;
+  const fields: FormField[] = [
+    ["IF_ACTION", "Apply"],
+    ["Enable", opts.enabled ? "1" : "0"],
+    ["_InstID", config.id],
+    ["_WEPCONIG", "N"],
+    ["_PSKCONIG", "Y"],
+    ["BeaconType", opts.enabled ? "11i" : f.BeaconType || "11i"],
+    ["WEPAuthMode", f.WEPAuthMode || "None"],
+    ["WPAAuthMode", f.WPAAuthMode || "PSKAuthentication"],
+    ["11iAuthMode", f["11iAuthMode"] || "PSKAuthentication"],
+    ["WPAEncryptType", f.WPAEncryptType || "TKIPandAESEncryption"],
+    ["11iEncryptType", f["11iEncryptType"] || "AESEncryption"],
+    ["_InstID_WEP0", `${config.id}.WEP1`],
+    ["_InstID_WEP1", `${config.id}.WEP2`],
+    ["_InstID_WEP2", `${config.id}.WEP3`],
+    ["_InstID_WEP3", `${config.id}.WEP4`],
+    ["_InstID_PSK", config.pskId],
+    ["MasterAuthServerIp", f.MasterAuthServerIp || "..."],
+    ["BackupAuthServerIp", f.BackupAuthServerIp || "..."],
+    ["MasterAcctServerIp", f.MasterAcctServerIp || "..."],
+    ["BackupAcctServerIp", f.BackupAcctServerIp || "..."],
+    ["_InstID_GUEST", f._InstID_GUEST ?? ""],
+    ["_GUEST", f._GUEST || "N"],
+    ["ESSID", opts.ssid],
+    ["ESSIDHideEnable", opts.enabled ? "0" : f.ESSIDHideEnable ?? "0"],
+    ["EncryptionType", opts.enabled ? "WPA2-PSK-AES" : f.EncryptionType || "WPA2-PSK-AES"],
+    ["KeyPassphrase", opts.passphrase],
+    ["WEPKeyIndex", f.WEPKeyIndex || "1"],
+    ["ShowWEPKey", "0"],
+    ["Btn_cancel_WLANSSIDConf", ""],
+    ["Btn_apply_WLANSSIDConf", ""],
+  ];
+  if (opts.encodeValue) fields.push(["encode", opts.encodeValue]);
   return fields;
 }
 
