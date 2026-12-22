@@ -67,7 +67,7 @@ function storeManifest(browser) {
   if (browser === "firefox") {
     m.background = { scripts: ["background.js"] };
     m.browser_specific_settings = {
-      gecko: { id: "routerdeck@pramitha.lk", strict_min_version: "128.0", data_collection_permissions: { required: ["none"] } },
+      gecko: { id: "routerdeck@wisnurafi.my.id", strict_min_version: "128.0", data_collection_permissions: { required: ["none"] } },
     };
     delete m.minimum_chrome_version;
   }

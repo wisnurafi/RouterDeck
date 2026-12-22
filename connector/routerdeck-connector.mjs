@@ -45,12 +45,12 @@ if (args.includes("--help") || args.includes("-h")) {
 Usage: node routerdeck-connector.mjs [options]
 
   --origin <url>   Website allowed to use this connector (repeatable).
-                   Default: https://router.pramitha.lk and localhost:3000
+                   Default: https://router.wisnurafi.my.id and localhost:3000
   --port <n>       Port to listen on (default 47800)
   --lan            Also accept phones/tablets on your Wi-Fi (needs the pairing code)
   --local-only     Only this computer (default for the script; the app shares with phones)
   --open / --no-open  Open RouterDeck in the browser at start (the app does by default)
-  --app <url|dir>  Where the app is served from (default https://router.pramitha.lk,
+  --app <url|dir>  Where the app is served from (default https://router.wisnurafi.my.id,
                    or a folder with a RouterDeck build, e.g. web/out)
   --new-code       Generate a new pairing code
 `);
@@ -69,12 +69,12 @@ function detectPackaged() {
 const PACKAGED = detectPackaged();
 const LAN = !args.includes("--local-only") && (args.includes("--lan") || process.env.ROUTERDECK_LAN === "1" || PACKAGED);
 const OPEN_BROWSER = !args.includes("--no-open") && process.env.ROUTERDECK_NO_OPEN !== "1" && (PACKAGED || args.includes("--open"));
-const APP_SOURCE = flag("app", process.env.ROUTERDECK_APP || "https://router.pramitha.lk");
+const APP_SOURCE = flag("app", process.env.ROUTERDECK_APP || "https://router.wisnurafi.my.id");
 const APP_DIR = !/^https?:\/\//.test(APP_SOURCE) && existsSync(APP_SOURCE) ? resolve(APP_SOURCE) : null;
 const APP_URL = APP_DIR ? null : APP_SOURCE.replace(/\/+$/, "");
 const extraOrigins = args.flatMap((a, i) => (a === "--origin" && args[i + 1] ? [args[i + 1].replace(/\/+$/, "")] : []));
 const ALLOWED_ORIGINS = new Set([
-  "https://router.pramitha.lk",
+  "https://router.wisnurafi.my.id",
   "http://localhost:3000",
   "http://127.0.0.1:3000",
   ...(process.env.ROUTERDECK_ORIGINS || "").split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean),

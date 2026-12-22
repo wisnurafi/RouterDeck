@@ -1,5 +1,5 @@
 /** Public address of the hosted app (used in setup commands and QR codes). */
-export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://router.pramitha.lk").replace(/\/+$/, "");
+export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://router.wisnurafi.my.id").replace(/\/+$/, "");
 
 export const CONNECTOR_DOWNLOAD = `${SITE_URL}/downloads/routerdeck-connector.mjs`;
 

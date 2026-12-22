@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # RouterDeck installer for macOS and Linux.
-#   curl -fsSL https://router.pramitha.lk/install.sh | bash
+#   curl -fsSL https://router.wisnurafi.my.id/install.sh | bash
 # Downloads the latest release from GitHub
-# (github.com/PramithaMJ/RouterDeck/releases), checks it against the
+# (github.com/wisnurafi/RouterDeck/releases), checks it against the
 # published SHA-256 checksum, installs it and opens it.
 set -euo pipefail
 
-BASE="https://github.com/PramithaMJ/RouterDeck/releases/latest/download"
+BASE="https://github.com/wisnurafi/RouterDeck/releases/latest/download"
 os="$(uname -s)"
 arch="$(uname -m)"
 tmp="$(mktemp -d)"
@@ -71,6 +71,6 @@ EOF
     nohup "$HOME/Applications/RouterDeck.AppImage" >/dev/null 2>&1 &
   fi
 else
-  echo "Unsupported system: $os. On Windows, run in PowerShell:  irm https://router.pramitha.lk/install.ps1 | iex"
+  echo "Unsupported system: $os. On Windows, run in PowerShell:  irm https://router.wisnurafi.my.id/install.ps1 | iex"
   exit 1
 fi

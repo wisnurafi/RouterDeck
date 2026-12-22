@@ -7,14 +7,17 @@
 **Your router, without the old admin page.**
 
 A modern, mobile-friendly dashboard for home routers. Block a device, change the Wi-Fi password,
-run a speed test or check your connection in seconds, on SLT-Mobitel fiber, Dialog / Mobitel / Hutch 4G routers,
+run a speed test or check your connection in seconds, on ZTE ZXHN fiber, SLT-Mobitel fiber, Dialog / Mobitel / Hutch 4G routers,
 Starlink and more.
 
-[**Open RouterDeck →**](https://router.pramitha.lk) &nbsp;·&nbsp; [Try the demo](https://router.pramitha.lk) &nbsp;·&nbsp; [Chrome extension](https://chromewebstore.google.com/detail/routerdeck/egfnlpdojhpdhakgcifhiadchbanddjj) &nbsp;·&nbsp; [Report a bug](https://github.com/PramithaMJ/RouterDeck/issues/new/choose)
+> Fork of [PramithaMJ/RouterDeck](https://github.com/PramithaMJ/RouterDeck) by Wisnu Rafi Hidayaturrahman,
+> adding the ZTE ZXHN driver (verified on an F679L: devices, Wi-Fi, blocking, guest passes,
+> parental schedules, admin password and reboot).
 
-[![CI](https://github.com/PramithaMJ/RouterDeck/actions/workflows/ci.yml/badge.svg)](https://github.com/PramithaMJ/RouterDeck/actions/workflows/ci.yml)
+[**Open RouterDeck →**](https://router.wisnurafi.my.id) &nbsp;·&nbsp; [Try the demo](https://router.wisnurafi.my.id) &nbsp;·&nbsp; [Chrome extension](https://router.wisnurafi.my.id/download/) &nbsp;·&nbsp; [Report a bug](https://github.com/wisnurafi/RouterDeck/issues/new/choose)
+
+[![CI](https://github.com/wisnurafi/RouterDeck/actions/workflows/ci.yml/badge.svg)](https://github.com/wisnurafi/RouterDeck/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-indigo.svg)](LICENSE)
-[![Chrome Web Store](https://img.shields.io/chrome-web-store/v/egfnlpdojhpdhakgcifhiadchbanddjj?label=Chrome%20Web%20Store)](https://chromewebstore.google.com/detail/routerdeck/egfnlpdojhpdhakgcifhiadchbanddjj)
 
 </div>
 
@@ -44,7 +47,8 @@ Starlink and more.
 | Realtek GPON ONTs (e.g. **HG7**) | SLT-Mobitel fiber | Verified on hardware |
 | Huawei HiLink 4G/5G (B310, B311, B315, B525, B535, E5576…) | Dialog, Mobitel, Hutch, Airtel | Beta |
 | Starlink dish (status) | Starlink | Beta, read-only |
-| Huawei EchoLife, ZTE ZXHN, ZTE 4G, TP-Link | Dialog Fiber, SLT, others | Planned, [help add yours](docs/ADDING_A_ROUTER.md) |
+| ZTE ZXHN GPON ONTs (e.g. **F679L**) | Indosat HiFi and other fiber ISPs | Verified on hardware |
+| Huawei EchoLife, ZTE 4G, TP-Link | Dialog Fiber, SLT, others | Planned, [help add yours](docs/ADDING_A_ROUTER.md) |
 
 ## How it works (and why there's no backend)
 
@@ -77,40 +81,40 @@ Install with one command (no "unverified app" warning; the script checks the rel
 
 ```bash
 # macOS / Linux
-curl -fsSL https://router.pramitha.lk/install.sh | bash
+curl -fsSL https://router.wisnurafi.my.id/install.sh | bash
 ```
 ```powershell
 # Windows (PowerShell)
-irm https://router.pramitha.lk/install.ps1 | iex
+irm https://router.wisnurafi.my.id/install.ps1 | iex
 ```
 
-Or download from **<https://router.pramitha.lk/download>** or [GitHub Releases](https://github.com/PramithaMJ/RouterDeck/releases/latest):
+Or download from **<https://router.wisnurafi.my.id/download>** or [GitHub Releases](https://github.com/wisnurafi/RouterDeck/releases/latest):
 
 | System | File |
 | --- | --- |
-| Windows 10/11 | [RouterDeck-Windows-x64-Setup.exe](https://github.com/PramithaMJ/RouterDeck/releases/latest/download/RouterDeck-Windows-x64-Setup.exe) |
-| macOS Apple Silicon | [RouterDeck-macOS-arm64.dmg](https://github.com/PramithaMJ/RouterDeck/releases/latest/download/RouterDeck-macOS-arm64.dmg) |
-| macOS Intel | [RouterDeck-macOS-x64.dmg](https://github.com/PramithaMJ/RouterDeck/releases/latest/download/RouterDeck-macOS-x64.dmg) |
-| Linux | [AppImage](https://github.com/PramithaMJ/RouterDeck/releases/latest/download/RouterDeck-Linux-x64.AppImage) · [.deb](https://github.com/PramithaMJ/RouterDeck/releases/latest/download/RouterDeck-Linux-x64.deb) |
+| Windows 10/11 | [RouterDeck-Windows-x64-Setup.exe](https://github.com/wisnurafi/RouterDeck/releases/latest/download/RouterDeck-Windows-x64-Setup.exe) |
+| macOS Apple Silicon | [RouterDeck-macOS-arm64.dmg](https://github.com/wisnurafi/RouterDeck/releases/latest/download/RouterDeck-macOS-arm64.dmg) |
+| macOS Intel | [RouterDeck-macOS-x64.dmg](https://github.com/wisnurafi/RouterDeck/releases/latest/download/RouterDeck-macOS-x64.dmg) |
+| Linux | [AppImage](https://github.com/wisnurafi/RouterDeck/releases/latest/download/RouterDeck-Linux-x64.AppImage) · [.deb](https://github.com/wisnurafi/RouterDeck/releases/latest/download/RouterDeck-Linux-x64.deb) |
 
 Install, open, sign in. Nothing else to set up. The builds aren't signed with paid certificates yet, so the first launch asks once:
 Windows → *More info → Run anyway*; macOS → *System Settings → Privacy & Security → Open Anyway*.
 
 **In the browser**
-1. Open **<https://router.pramitha.lk>** on a computer connected to your home Wi-Fi.
+1. Open **<https://router.wisnurafi.my.id>** on a computer connected to your home Wi-Fi.
 2. Pick one way to connect (one time):
    - **Router page button (no download):** drag the RouterDeck bookmark to your bookmarks bar, open `http://192.168.1.1`
      and click it. RouterDeck opens in a new tab, connected through your router's own page.
-   - **RouterDeck Connect** app: [Windows](https://github.com/PramithaMJ/RouterDeck/releases/latest/download/RouterDeck-Connect-Windows.exe) ·
-     [Mac (Apple Silicon)](https://github.com/PramithaMJ/RouterDeck/releases/latest/download/RouterDeck-Connect-macOS-AppleSilicon.zip) ·
-     [Mac (Intel)](https://github.com/PramithaMJ/RouterDeck/releases/latest/download/RouterDeck-Connect-macOS-Intel.zip) ·
-     [Linux](https://github.com/PramithaMJ/RouterDeck/releases/latest/download/RouterDeck-Connect-Linux.zip).
+   - **RouterDeck Connect** app: [Windows](https://github.com/wisnurafi/RouterDeck/releases/latest/download/RouterDeck-Connect-Windows.exe) ·
+     [Mac (Apple Silicon)](https://github.com/wisnurafi/RouterDeck/releases/latest/download/RouterDeck-Connect-macOS-AppleSilicon.zip) ·
+     [Mac (Intel)](https://github.com/wisnurafi/RouterDeck/releases/latest/download/RouterDeck-Connect-macOS-Intel.zip) ·
+     [Linux](https://github.com/wisnurafi/RouterDeck/releases/latest/download/RouterDeck-Connect-Linux.zip).
      Double-click it; it opens RouterDeck already paired.
-   - or the **browser extension** for Chrome / Edge / Brave: [**Add to Chrome** from the Chrome Web Store](https://chromewebstore.google.com/detail/routerdeck/egfnlpdojhpdhakgcifhiadchbanddjj).
+   - or the **browser extension** for Chrome / Edge / Brave: download it from the [download page](https://router.wisnurafi.my.id/download/) and load it unpacked.
 3. RouterDeck finds your router. Sign in with the router's own username and password.
 
 **On a phone (iPhone or Android), nothing to install**
-1. On router.pramitha.lk tap **Router page button → Set up → iPhone/Android**, copy the code and save it as a bookmark named *RouterDeck*.
+1. On router.wisnurafi.my.id tap **Router page button → Set up → iPhone/Android**, copy the code and save it as a bookmark named *RouterDeck*.
 2. Open `http://192.168.1.1` on the phone and tap the RouterDeck bookmark. RouterDeck opens inside that page, connected.
 
 Alternatives: RouterDeck Connect on a computer at home (**Settings → Use on your phone** → scan the QR), or Termux on Android.
@@ -158,18 +162,10 @@ Code signing is optional and switches on when these repository secrets exist:
 `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` (macOS, also enables
 in-place updates on Mac) and `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` (Windows).
 
-## Deploy (free, Cloudflare Workers)
+## Deploy (Vercel)
 
-[deploy.yml](.github/workflows/deploy.yml) builds `web/` and runs `wrangler deploy` (static assets from `web/out`,
-config in [web/wrangler.jsonc](web/wrangler.jsonc)) on every push to `main`. It needs two repository secrets:
-
-| Secret | Where to get it |
-| --- | --- |
-| `CLOUDFLARE_API_TOKEN` | Cloudflare → My Profile → API Tokens → Create Token → template **Edit Cloudflare Workers** |
-| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare → Workers & Pages → *Account ID* in the right sidebar |
-
-The custom domain `router.pramitha.lk` is attached to the `routerdeck` Worker in Cloudflare.
-Every push to `main` deploys automatically. Using your own domain? Add it to
+The website is a static export, so any static host works. This fork deploys `web/` on Vercel
+(root directory `web`) at <https://router.wisnurafi.my.id>. Using your own domain? Add it to
 `extension/manifest.json` (`content_scripts.matches`) and start the connector with `--origin https://your-domain`.
 
 ## Contributing
@@ -179,6 +175,6 @@ and [docs/ADDING_A_ROUTER.md](docs/ADDING_A_ROUTER.md).
 
 ## License
 
-[MIT](LICENSE) © [Pramitha Jayasooriya](https://pramitha.lk)
+[MIT](LICENSE) © [Pramitha Jayasooriya](https://pramitha.lk) · ZTE ZXHN fork © [Wisnu Rafi Hidayaturrahman](https://github.com/wisnurafi)
 
 <sub>RouterDeck is an independent project and is not affiliated with SLT-Mobitel, Dialog, Hutch, Airtel, SpaceX/Starlink, Huawei or any router maker. Provider names and logos belong to their owners.</sub>

@@ -13,7 +13,7 @@ export function ProductPreview() {
           <span className="size-2.5 rounded-full bg-[var(--border)]" />
           <span className="size-2.5 rounded-full bg-[var(--border)]" />
           <span className="size-2.5 rounded-full bg-[var(--border)]" />
-          <span className="ml-3 font-mono text-[11px] text-muted">router.pramitha.lk/devices</span>
+          <span className="ml-3 font-mono text-[11px] text-muted">router.wisnurafi.my.id/devices</span>
         </div>
 
         <div className="grid gap-0 sm:grid-cols-[1.25fr_1fr]">

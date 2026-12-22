@@ -11,24 +11,26 @@ export function BuiltByFooter() {
           </p>
         </div>
         <div className="flex flex-col gap-2 sm:items-end">
-          <a href="https://pramitha.lk" target="_blank" rel="noopener" className="group inline-flex items-center gap-2">
-            <span className="text-muted">Designed &amp; built by</span>
-            <span className="font-semibold underline decoration-[var(--border)] underline-offset-4 group-hover:decoration-[var(--text)]">Pramitha Jayasooriya</span>
-          </a>
+          <p>
+            <span className="text-muted">Designed &amp; built by</span>{" "}
+            <a href="https://pramitha.lk" target="_blank" rel="noopener" className="font-semibold underline decoration-[var(--border)] underline-offset-4 hover:decoration-[var(--text)]">Pramitha Jayasooriya</a>
+            <span className="text-muted"> · ZTE ZXHN fork by</span>{" "}
+            <a href="https://github.com/wisnurafi" target="_blank" rel="noopener" className="font-semibold underline decoration-[var(--border)] underline-offset-4 hover:decoration-[var(--text)]">Wisnu Rafi Hidayaturrahman</a>
+          </p>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted">
             <a href="https://pramitha.lk" target="_blank" rel="noopener" className="hover:text-[var(--text)]">
               pramitha.lk
             </a>
-            <a href="https://github.com/PramithaMJ/RouterDeck" target="_blank" rel="noopener" className="hover:text-[var(--text)]">
+            <a href="https://github.com/wisnurafi/RouterDeck" target="_blank" rel="noopener" className="hover:text-[var(--text)]">
               GitHub
             </a>
             <a href="/privacy/" className="hover:text-[var(--text)]">
               Privacy
             </a>
-            <a href="https://github.com/PramithaMJ/RouterDeck/blob/main/SECURITY.md" target="_blank" rel="noopener" className="hover:text-[var(--text)]">
+            <a href="https://github.com/wisnurafi/RouterDeck/blob/main/SECURITY.md" target="_blank" rel="noopener" className="hover:text-[var(--text)]">
               Security
             </a>
-            <a href="https://github.com/PramithaMJ/RouterDeck/blob/main/LICENSE" target="_blank" rel="noopener" className="hover:text-[var(--text)]">
+            <a href="https://github.com/wisnurafi/RouterDeck/blob/main/LICENSE" target="_blank" rel="noopener" className="hover:text-[var(--text)]">
               MIT License
             </a>
           </div>

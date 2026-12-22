@@ -1,11 +1,11 @@
 # RouterDeck installer for Windows.
-#   irm https://router.pramitha.lk/install.ps1 | iex
+#   irm https://router.wisnurafi.my.id/install.ps1 | iex
 # Downloads the latest release from GitHub
-# (github.com/PramithaMJ/RouterDeck/releases), checks it against the
+# (github.com/wisnurafi/RouterDeck/releases), checks it against the
 # published SHA-256 checksum, installs it for the current user and opens it.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$base = 'https://github.com/PramithaMJ/RouterDeck/releases/latest/download'
+$base = 'https://github.com/wisnurafi/RouterDeck/releases/latest/download'
 $name = 'RouterDeck-Windows-x64-Setup.exe'
 $out = Join-Path $env:TEMP $name
 

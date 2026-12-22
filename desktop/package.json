@@ -3,10 +3,10 @@
   "productName": "RouterDeck",
   "version": "1.4.0",
   "description": "Manage your home router: devices, Wi-Fi, guest passes, speed test and every setting.",
-  "homepage": "https://router.pramitha.lk",
+  "homepage": "https://router.wisnurafi.my.id",
   "license": "MIT",
-  "author": "Pramitha Jayasooriya",
-  "repository": "github:PramithaMJ/RouterDeck",
+  "author": "Wisnu Rafi Hidayaturrahman",
+  "repository": "github:wisnurafi/RouterDeck",
   "main": "src/main.js",
   "private": true,
   "scripts": {

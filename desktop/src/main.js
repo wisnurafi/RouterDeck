@@ -243,7 +243,7 @@ function setAppMenu() {
     { role: "editMenu" },
     { label: "View", submenu: [{ label: "Appearance", submenu: appearanceMenu() }, { type: "separator" }, { role: "reload" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }, ...(app.isPackaged ? [] : [{ role: "toggleDevTools" }])] },
     { role: "windowMenu" },
-    { role: "help", submenu: [{ label: "RouterDeck website", click: () => shell.openExternal("https://router.pramitha.lk") }, { label: "Report a problem", click: () => shell.openExternal("https://github.com/PramithaMJ/RouterDeck/issues") }] },
+    { role: "help", submenu: [{ label: "RouterDeck website", click: () => shell.openExternal("https://router.wisnurafi.my.id") }, { label: "Report a problem", click: () => shell.openExternal("https://github.com/wisnurafi/RouterDeck/issues") }] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -320,8 +320,8 @@ function applySettings(patch) {
 //  - macOS needs Developer ID signing to update in place (Squirrel.Mac checks
 //    the signature) and a .deb belongs to the package manager, so there one
 //    click downloads the new installer and opens it.
-const RELEASES_URL = "https://github.com/PramithaMJ/RouterDeck/releases/latest";
-const ASSET_BASE = "https://github.com/PramithaMJ/RouterDeck/releases/latest/download";
+const RELEASES_URL = "https://github.com/wisnurafi/RouterDeck/releases/latest";
+const ASSET_BASE = "https://github.com/wisnurafi/RouterDeck/releases/latest/download";
 let pkgMeta = {};
 try {
   pkgMeta = require("../package.json");

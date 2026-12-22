@@ -9,9 +9,9 @@ const notarize = signedMac && !!process.env.APPLE_ID;
 
 /** @type {import('electron-builder').Configuration} */
 module.exports = {
-  appId: "lk.pramitha.routerdeck",
+  appId: "id.wisnurafi.routerdeck",
   productName: "RouterDeck",
-  copyright: "Copyright © 2026 Pramitha Jayasooriya",
+  copyright: "Copyright © 2026 Pramitha Jayasooriya, Wisnu Rafi Hidayaturrahman",
   directories: { output: "dist", buildResources: "build" },
   files: ["src/**", "package.json"],
   extraResources: [
@@ -26,7 +26,7 @@ module.exports = {
   electronLanguages: ["en", "en-US", "en-GB"],
   // Lets the app know whether macOS can update itself (needs Developer ID signing).
   extraMetadata: { routerdeckSignedMac: signedMac },
-  publish: [{ provider: "github", owner: "PramithaMJ", repo: "RouterDeck", releaseType: "release" }],
+  publish: [{ provider: "github", owner: "wisnurafi", repo: "RouterDeck", releaseType: "release" }],
   mac: {
     category: "public.app-category.utilities",
     icon: "build/icon.png",
@@ -63,7 +63,7 @@ module.exports = {
     icon: "build/icon.png",
     category: "Network",
     synopsis: "Manage your home router",
-    maintainer: "Pramitha Jayasooriya",
+    maintainer: "Wisnu Rafi Hidayaturrahman",
     target: [
       { target: "AppImage", arch: ["x64"] },
       { target: "deb", arch: ["x64"] },
