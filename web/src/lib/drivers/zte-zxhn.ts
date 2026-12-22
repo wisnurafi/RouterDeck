@@ -2,6 +2,8 @@ import type {
   Device,
   DriverContext,
   DriverFactory,
+  GuestWifi,
+  GuestWifiConfig,
   Overview,
   RouterDriver,
   ScheduledBlock,
@@ -13,6 +15,7 @@ import type {
 import { RouterError } from "../router/types";
 import { Mutex } from "../router/util";
 import {
+  buildGuestWifiFields,
   buildParentControlFields,
   buildPolicyFields,
   buildRuleDeleteFields,
@@ -26,11 +29,13 @@ import {
   encodeFormBody,
   extractToken,
   FALLBACK_RSA_PEM,
+  guestSsidConfigs,
   integrityCheckHeader,
   isPskBeacon,
   mainSsidPolicies,
   normalizeMac,
   parseDevices,
+  parseGuestWifi,
   parseMacFilterPolicies,
   parseMacFilterRules,
   parseMainWifiConfigs,
@@ -49,6 +54,7 @@ import {
   type MacFilterPolicy,
   type MacFilterRule,
   type MainWifiConfig,
+  type WifiSsidConfig,
 } from "./zte-zxhn-protocol";
 
 /**
@@ -694,24 +700,7 @@ class ZteZxhnDriver implements RouterDriver {
         );
       }
 
-      // setEncode firmware wants the passphrase AES-encrypted under a
-      // one-off key seed that travels RSA-wrapped in the encode field.
-      // The XML marking KeyPassphrase encoded proves the paired
-      // getEncode; only an explicit commConf "setEncode": false opts out.
-      let passphrase = nextPassword;
-      let encodeValue: string | undefined;
-      if (config.passwordEncoded && this.setEncode !== false) {
-        if (!this.rsaPem) {
-          const shell = await this.request(`${this.ctx.baseUrl}/`);
-          if (probeModel(shell)) {
-            throw new RouterError("Your router session expired. Please sign in again.", "session-expired");
-          }
-        }
-        const cryptoKey = randomDigitString(16);
-        const cryptoIv = randomDigitString(16);
-        passphrase = await encodeEncodedField(nextPassword, cryptoKey, cryptoIv);
-        encodeValue = rsaEncryptBase64(this.rsaPem ?? FALLBACK_RSA_PEM, `${cryptoKey}+${cryptoIv}`);
-      }
+      const { passphrase, encodeValue } = await this.encodePassphrase(config, nextPassword);
 
       await this.step(`saving the ${config.band} Wi-Fi settings`, () =>
         this.postMenuData(
@@ -747,6 +736,149 @@ class ZteZxhnDriver implements RouterDriver {
         reachable
           ? "The router didn't apply the new Wi-Fi settings. Try again, or change them on the router's own page."
           : "The new Wi-Fi settings were sent, but RouterDeck couldn't reconnect to verify them. If the name or password changed, reconnect your devices and refresh.",
+        "rejected",
+      );
+    });
+  }
+
+  /**
+   * setEncode firmware wants the passphrase AES-encrypted under a one-off
+   * key seed that travels RSA-wrapped in the encode field. The XML
+   * marking KeyPassphrase encoded proves the paired getEncode; only an
+   * explicit commConf "setEncode": false opts out.
+   */
+  private async encodePassphrase(
+    config: WifiSsidConfig,
+    password: string,
+  ): Promise<{ passphrase: string; encodeValue?: string }> {
+    if (!config.passwordEncoded || this.setEncode === false) return { passphrase: password };
+    if (!this.rsaPem) {
+      const shell = await this.request(`${this.ctx.baseUrl}/`);
+      if (probeModel(shell)) {
+        throw new RouterError("Your router session expired. Please sign in again.", "session-expired");
+      }
+    }
+    const cryptoKey = randomDigitString(16);
+    const cryptoIv = randomDigitString(16);
+    return {
+      passphrase: await encodeEncodedField(password, cryptoKey, cryptoIv),
+      encodeValue: rsaEncryptBase64(this.rsaPem ?? FALLBACK_RSA_PEM, `${cryptoKey}+${cryptoIv}`),
+    };
+  }
+
+  // ---------------------------------------------------------------- guest Wi-Fi
+  // Guest passes run on the spare SSIDs beside the main network on each
+  // band (F679L: SSID2-4 + SSID6-8, paired into three slots). The Apply
+  // shape is the router page's own, captured on a real F679L; the page
+  // offers no isolation or device-limit control, so those are reported
+  // from the config but never written.
+
+  getGuestWifi(slot = 0): Promise<GuestWifi> {
+    return this.lock.run(async () => {
+      const body = await this.menuData(VIEW.wlanBasic, DATA.wlanSsidConf);
+      const guest = await parseGuestWifi(body, slot, this.tmpToken);
+      if (!guest) {
+        throw new RouterError("Guest Wi-Fi isn't available for this router in RouterDeck yet.", "unsupported");
+      }
+      return guest;
+    });
+  }
+
+  setGuestWifi(cfg: GuestWifiConfig): Promise<void> {
+    const slot = cfg.slot ?? 0;
+    if (!Number.isInteger(slot) || slot < 0) {
+      return Promise.reject(new RouterError("That guest network doesn't exist.", "validation"));
+    }
+    const ssid = cfg.ssid?.trim();
+    if (cfg.enabled) {
+      if (!ssid || new TextEncoder().encode(ssid).length > 32) {
+        return Promise.reject(new RouterError("Guest network name must be 1-32 characters.", "validation"));
+      }
+      if (!cfg.password || cfg.password.length < 8 || cfg.password.length > 63 || /[^\x20-\x7e]/.test(cfg.password)) {
+        return Promise.reject(
+          new RouterError("Guest password must be 8-63 printable characters.", "validation"),
+        );
+      }
+    }
+
+    return this.lock.run(async () => {
+      const body = await this.step("reading the Wi-Fi config", () =>
+        this.menuData(VIEW.wlanBasic, DATA.wlanSsidConf),
+      );
+      const configs = guestSsidConfigs(body)[slot];
+      if (!configs?.length) {
+        throw new RouterError("Guest Wi-Fi isn't available for this router in RouterDeck yet.", "unsupported");
+      }
+      const targetBands = cfg.enabled
+        ? cfg.bands?.length
+          ? [...new Set(cfg.bands)]
+          : configs.map((c) => c.band)
+        : [];
+      for (const band of targetBands) {
+        const config = configs.find((c) => c.band === band);
+        if (!config) {
+          throw new RouterError(`This router has no guest network on the ${band} band.`, "unsupported");
+        }
+        if (!config.radioEnabled) {
+          throw new RouterError(
+            `The ${band} Wi-Fi radio is off, so the guest network can't broadcast there. Turn the radio on first.`,
+            "rejected",
+          );
+        }
+      }
+
+      let wrote = false;
+      for (const config of configs) {
+        const wantEnabled = targetBands.includes(config.band);
+        // Already off and staying off: no write, no radio restart.
+        if (!wantEnabled && config.fields.Enable !== "1") continue;
+        const nextSsid = wantEnabled ? ssid! : config.fields.ESSID || "Guest";
+        // Disabling preserves the stored passphrase; if it cannot be
+        // decoded, the next enable overwrites it with the pass password.
+        const nextPassword = wantEnabled
+          ? cfg.password!
+          : ((await decodeWifiPassword(config, this.tmpToken)) ?? "RouterDeck-Guest");
+        const { passphrase, encodeValue } = await this.encodePassphrase(config, nextPassword);
+        if (wrote) await new Promise((r) => setTimeout(r, 2000));
+        await this.step(
+          `${wantEnabled ? "creating" : "turning off"} the ${config.band} guest network`,
+          () =>
+            this.postMenuData(
+              VIEW.wlanBasic,
+              DATA.wlanSsidConf,
+              buildGuestWifiFields(config, { enabled: wantEnabled, ssid: nextSsid, passphrase, encodeValue }),
+            ),
+        );
+        wrote = true;
+      }
+
+      // SUCC alone proves nothing on this firmware; read back until the
+      // guest state matches what was asked for.
+      let reachable = false;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        if (attempt || wrote) await new Promise((r) => setTimeout(r, 2000));
+        const after = await this.menuData(VIEW.wlanBasic, DATA.wlanSsidConf)
+          .then((b) => parseGuestWifi(b, slot, this.tmpToken))
+          .catch((e) => {
+            if (e instanceof RouterError && e.code === "session-expired") throw e;
+            return null;
+          });
+        if (!after) continue;
+        reachable = true;
+        const bandsMatch =
+          after.bands.length === targetBands.length &&
+          targetBands.every((band) => after.bands.includes(band));
+        if (
+          bandsMatch &&
+          (!cfg.enabled || (after.enabled && after.ssid === ssid && after.password === cfg.password))
+        ) {
+          return;
+        }
+      }
+      throw new RouterError(
+        reachable
+          ? "The router didn't apply the guest network change. Try again, or use the router's own page."
+          : "The guest network change was sent, but RouterDeck couldn't reconnect to verify it. Reconnect your devices and refresh.",
         "rejected",
       );
     });

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { constants, generateKeyPairSync, privateDecrypt } from "node:crypto";
 import {
+  buildGuestWifiFields,
   buildParentControlFields,
   buildPolicyFields,
   buildRuleDeleteFields,
@@ -16,10 +17,12 @@ import {
   encodeEncodedField,
   encodeFormBody,
   extractToken,
+  guestSsidConfigs,
   integrityCheckHeader,
   mainSsidPolicies,
   maskDays,
   parseDevices,
+  parseGuestWifi,
   parseMacFilterPolicies,
   parseMacFilterRules,
   parseMainWifiConfigs,
@@ -313,6 +316,88 @@ test("open networks are not editable, setEncode comes from commConf", async () =
   const plain = `<script>var commConf = JSON.parse('{"getEncode":false,"setEncode":false,"IntegCheck":false}');</script>`;
   assert.equal(detectShellCrypto(plain)?.setEncode, false);
   assert.equal(detectShellCrypto("<script>asyEncode(x)</script>")?.setEncode, undefined);
+});
+
+
+// Shape follows the F679L SSID page: main SSID1/SSID5 plus spare SSIDs
+// paired into guest slots (SSID2+SSID6, SSID3+SSID7).
+const GUEST_CONF = `<ajax_response_xml_root>${ok}
+<OBJ_WLANAP_ID>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP1</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD1</ParaValue><ParaName>Enable</ParaName><ParaValue>1</ParaValue><ParaName>ESSID</ParaName><ParaValue>HomeWiFi</ParaValue><ParaName>BeaconType</ParaName><ParaValue>11i</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP2</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD1</ParaValue><ParaName>Enable</ParaName><ParaValue>1</ParaValue><ParaName>ESSID</ParaName><ParaValue>HomeWiFi-Guest</ParaValue><ParaName>ESSIDHideEnable</ParaName><ParaValue>0</ParaValue><ParaName>VapIsolationEnable</ParaName><ParaValue>1</ParaValue><ParaName>MaxUserNum</ParaName><ParaValue>16</ParaValue><ParaName>BeaconType</ParaName><ParaValue>11i</ParaValue><ParaName>WPAEncryptType</ParaName><ParaValue>TKIPandAESEncryption</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP3</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD1</ParaValue><ParaName>Enable</ParaName><ParaValue>0</ParaValue><ParaName>ESSID</ParaName><ParaValue>Spare24</ParaValue><ParaName>BeaconType</ParaName><ParaValue>11i</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP5</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD2</ParaValue><ParaName>Enable</ParaName><ParaValue>1</ParaValue><ParaName>ESSID</ParaName><ParaValue>HomeWiFi_5G</ParaValue><ParaName>BeaconType</ParaName><ParaValue>11i</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP6</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD2</ParaValue><ParaName>Enable</ParaName><ParaValue>1</ParaValue><ParaName>ESSID</ParaName><ParaValue>HomeWiFi-Guest</ParaValue><ParaName>VapIsolationEnable</ParaName><ParaValue>1</ParaValue><ParaName>BeaconType</ParaName><ParaValue>11i</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP7</ParaValue><ParaName>WLANViewName</ParaName><ParaValue>DEV.WIFI.RD2</ParaValue><ParaName>Enable</ParaName><ParaValue>0</ParaValue><ParaName>ESSID</ParaName><ParaValue>Spare5</ParaValue><ParaName>BeaconType</ParaName><ParaValue>11i</ParaValue></Instance>
+</OBJ_WLANAP_ID>
+<OBJ_WLANSETTING_ID>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.RD1</ParaValue><ParaName>Band</ParaName><ParaValue>2.4GHz</ParaValue><ParaName>RadioStatus</ParaName><ParaValue>1</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.RD2</ParaValue><ParaName>Band</ParaName><ParaValue>5GHz</ParaValue><ParaName>RadioStatus</ParaName><ParaValue>1</ParaValue></Instance>
+</OBJ_WLANSETTING_ID>
+<OBJ_WLANPSK_ID>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP2.PSK1</ParaValue><ParaName>KeyPassphrase</ParaName><ParaValue>6cbEzpP8P5IeInRSYK0Xew==</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>DEV.WIFI.AP6.PSK1</ParaValue><ParaName>KeyPassphrase</ParaName><ParaValue>6cbEzpP8P5IeInRSYK0Xew==</ParaValue></Instance>
+</OBJ_WLANPSK_ID>
+<encode>KeyPassphrase</encode>
+</ajax_response_xml_root>`;
+
+test("guest slots pair the spare SSIDs beside the main networks", async () => {
+  assert.deepEqual(
+    guestSsidConfigs(GUEST_CONF).map((slot) => slot.map((c) => c.id)),
+    [
+      ["DEV.WIFI.AP2", "DEV.WIFI.AP6"],
+      ["DEV.WIFI.AP3", "DEV.WIFI.AP7"],
+    ],
+  );
+  const guest = await parseGuestWifi(GUEST_CONF, 0, "st987654321");
+  assert.equal(guest?.enabled, true);
+  assert.equal(guest?.ssid, "HomeWiFi-Guest");
+  assert.equal(guest?.password, "ExamplePass24G!");
+  assert.deepEqual(guest?.bands, ["2.4GHz", "5GHz"]);
+  assert.deepEqual(guest?.availableBands, ["2.4GHz", "5GHz"]);
+  assert.equal(guest?.isolated, true);
+  assert.equal(guest?.canIsolate, false);
+  assert.equal(guest?.maxDevices, 16);
+  assert.equal(guest?.networkSlots, 2);
+
+  const spare = await parseGuestWifi(GUEST_CONF, 1, "st987654321");
+  assert.equal(spare?.enabled, false);
+  assert.deepEqual(spare?.bands, []);
+  assert.equal(await parseGuestWifi(GUEST_CONF, 2, "st987654321"), undefined);
+});
+
+test("guest Apply fields match the F679L page capture shape", () => {
+  const config = guestSsidConfigs(GUEST_CONF)[0][0];
+  const fields = buildGuestWifiFields(config, {
+    enabled: true,
+    ssid: "RouterDeck-Guest-Test",
+    passphrase: "T9Y2YTLXcN1+zu2+ZZjp5Q==",
+    encodeValue: "ZW5jb2RlZA==",
+  });
+  assert.equal(
+    encodeFormBody(fields),
+    "IF_ACTION=Apply&Enable=1&_InstID=DEV.WIFI.AP2&_WEPCONIG=N&_PSKCONIG=Y" +
+      "&BeaconType=11i&WEPAuthMode=None&WPAAuthMode=PSKAuthentication" +
+      "&11iAuthMode=PSKAuthentication&WPAEncryptType=TKIPandAESEncryption" +
+      "&11iEncryptType=AESEncryption" +
+      "&_InstID_WEP0=DEV.WIFI.AP2.WEP1&_InstID_WEP1=DEV.WIFI.AP2.WEP2" +
+      "&_InstID_WEP2=DEV.WIFI.AP2.WEP3&_InstID_WEP3=DEV.WIFI.AP2.WEP4" +
+      "&_InstID_PSK=DEV.WIFI.AP2.PSK1" +
+      "&MasterAuthServerIp=...&BackupAuthServerIp=..." +
+      "&MasterAcctServerIp=...&BackupAcctServerIp=..." +
+      "&_InstID_GUEST=&_GUEST=N&ESSID=RouterDeck-Guest-Test&ESSIDHideEnable=0" +
+      "&EncryptionType=WPA2-PSK-AES" +
+      "&KeyPassphrase=T9Y2YTLXcN1%2Bzu2%2BZZjp5Q%3D%3D" +
+      "&WEPKeyIndex=1&ShowWEPKey=0" +
+      "&Btn_cancel_WLANSSIDConf=&Btn_apply_WLANSSIDConf=&encode=ZW5jb2RlZA%3D%3D",
+  );
+  // Disabling keeps the stored name/security; only Enable flips.
+  const off = new Map(
+    buildGuestWifiFields(config, { enabled: false, ssid: "HomeWiFi-Guest", passphrase: "x" }),
+  );
+  assert.equal(off.get("Enable"), "0");
+  assert.equal(off.get("ESSID"), "HomeWiFi-Guest");
+  assert.equal(off.has("encode"), false);
 });
 
 const RADIO_CONF = `<ajax_response_xml_root>${ok}
