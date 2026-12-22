@@ -1128,3 +1128,11 @@ export function adminPasswordProblem(next: string, username: string): string | u
   }
   return undefined;
 }
+
+/** Reboot POST, field for field as the F679L Device Management page sends it. */
+export function buildRebootFields(): FormField[] {
+  return [
+    ["IF_ACTION", "Restart"],
+    ["Btn_restart", ""],
+  ];
+}
