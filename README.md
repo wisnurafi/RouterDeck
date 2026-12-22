@@ -33,8 +33,8 @@ Starlink and more.
 | **Guest passes** | A separate guest Wi-Fi with a **temporary password** (1 hour … 1 week, or until you revoke it). Pick 2.4 GHz, 5 GHz or both, share by QR or message, extend, rotate or **revoke** any time |
 | **Desktop app** | Windows, macOS and Linux app: reaches the router directly, runs in the tray so guest passes end on time, remembers the login in the OS keychain, can share itself to phones, auto-updates |
 | **Speed test** | Download, upload, ping, jitter and loaded latency with a live animated gauge, history and plain-language verdicts |
-| **Protection** | Block websites for the whole network |
-| **All settings** | *Every* page of the router's own admin UI (DHCP, port forwarding, DMZ, UPnP, IPv6, diagnostics…) re-rendered as clean, modern forms |
+| **Protection** | Block websites for the whole network where the router supports it; scheduled device blocks everywhere else |
+| **All settings** | On supported routers, *every* page of the router's own admin UI (DHCP, port forwarding, DMZ, UPnP, IPv6, diagnostics…) re-rendered as clean, modern forms |
 | **Line health** | Fiber Rx/Tx power, 4G signal (RSRP/SINR/bars), Starlink latency and obstructions |
 | **Admin** | Change the router password, restart safely |
 | **Phones** | Full app on iPhone & Android via RouterDeck Connect (QR pairing), installable to the home screen |

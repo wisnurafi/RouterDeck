@@ -32,11 +32,11 @@ const FAQ = [
   ],
   [
     "Do I have to download anything?",
-    "No. Drag the RouterDeck bookmark to your bookmarks bar, open your router's page (usually 192.168.1.1) and click it. RouterDeck opens connected through that tab. Browsers (rightly) stop public websites from reaching your router directly, so the bookmark works from inside your router's own page. For the full experience, install the free desktop app for Windows, Mac or Linux. The Chrome extension (one click from the Chrome Web Store) and RouterDeck Connect are other optional extras.",
+    "No. Drag the RouterDeck bookmark to your bookmarks bar, open your router's page (usually 192.168.1.1) and click it. RouterDeck opens connected through that tab. Browsers (rightly) stop public websites from reaching your router directly, so the bookmark works from inside your router's own page. For the full experience, install the free desktop app for Windows, Mac or Linux. The browser extension and RouterDeck Connect are other optional extras.",
   ],
   [
     "Which routers work?",
-    "SLT-Mobitel fiber routers built on Realtek (like the HG7) are fully supported. Huawei 4G routers used by Dialog, Mobitel, Hutch and Airtel, and the Starlink dish, are in beta. Others are on the way. Open an issue to request yours.",
+    "ZTE ZXHN fiber routers (like the F679L on Indosat HiFi) and SLT-Mobitel fiber routers built on Realtek (like the HG7) are fully supported. Huawei 4G routers used by Dialog, Mobitel, Hutch and Airtel, and the Starlink dish, are in beta. Others are on the way. Open an issue to request yours.",
   ],
   [
     "Is there an app for Windows, Mac or Linux?",
@@ -86,7 +86,7 @@ export default function Home() {
             Desktop app for Windows, Mac and Linux
             <span aria-hidden>→</span>
           </a>
-          <p className="label-caps">For homes on SLT-Mobitel · Dialog · Mobitel · Hutch · Starlink</p>
+          <p className="label-caps">For homes on Indosat HiFi · SLT-Mobitel · Dialog · Mobitel · Hutch · Starlink</p>
           <h1 className="mt-5 max-w-[15ch] text-[2.6rem] font-semibold leading-[1.02] tracking-[-0.035em] sm:text-[3.6rem]">
             Your router, without the old admin page.
           </h1>

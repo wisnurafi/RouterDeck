@@ -10,7 +10,7 @@ const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono"
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   alternates: { canonical: "/" },
-  keywords: ["router", "SLT router", "SLT fiber", "Dialog 4G router", "Mobitel", "Hutch", "Starlink", "Wi-Fi password", "block device", "speed test", "Sri Lanka"],
+  keywords: ["router", "ZTE ZXHN", "F679L", "Indosat HiFi", "SLT router", "SLT fiber", "Dialog 4G router", "Mobitel", "Hutch", "Starlink", "Wi-Fi password", "block device", "speed test"],
   authors: [{ name: "Pramitha Jayasooriya", url: "https://pramitha.lk" }, { name: "Wisnu Rafi Hidayaturrahman", url: "https://github.com/wisnurafi" }],
   creator: "Pramitha Jayasooriya, Wisnu Rafi Hidayaturrahman",
   openGraph: {
@@ -18,13 +18,13 @@ export const metadata: Metadata = {
     url: SITE_URL,
     siteName: "RouterDeck",
     title: "RouterDeck: your router, without the old admin page",
-    description: "See who's on your Wi-Fi, block a device, change the Wi-Fi password and test your speed. For SLT-Mobitel, Dialog, Mobitel, Hutch and Starlink homes.",
+    description: "See who's on your Wi-Fi, block a device, change the Wi-Fi password and test your speed. For ZTE ZXHN, SLT-Mobitel, Dialog, Mobitel, Hutch and Starlink homes.",
     images: [{ url: "/icon-512.png", width: 512, height: 512, alt: "RouterDeck" }],
   },
   twitter: { card: "summary", title: "RouterDeck", description: "Your router, without the old admin page.", images: ["/icon-512.png"] },
   title: { default: "RouterDeck: manage your home router without the old admin page", template: "%s · RouterDeck" },
   description:
-    "Manage your home router (SLT-Mobitel, Dialog and more) from a clean, modern dashboard. Block devices, change Wi-Fi passwords, see who's online. Your password never leaves your network.",
+    "Manage your home router (ZTE ZXHN, SLT-Mobitel, Dialog and more) from a clean, modern dashboard. Block devices, change Wi-Fi passwords, see who's online. Your password never leaves your network.",
   applicationName: "RouterDeck",
   manifest: "/manifest.webmanifest",
   icons: { icon: [{ url: "/icon.svg", type: "image/svg+xml" }, { url: "/icon-192.png", sizes: "192x192" }], apple: "/apple-touch-icon.png" },
