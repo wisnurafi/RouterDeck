@@ -1045,3 +1045,86 @@ export function buildWifiRadioFields(
   fields.push(["Btn_apply_WlanBasicAdConf", ""]);
   return fields;
 }
+
+// --------------------------------------------------------- admin password
+// devauth_accountmgr_lua.lua carries the web accounts; its Apply changes
+// one account's password. Field shape captured on a real F679L
+// (2026-12-22, unifiber account IGD.AU2): Right/Enable/Username are
+// resent as read, Password and NewPassword are setEncode-encrypted
+// under one seed, Keyword stays empty, and the button names really do
+// end in "AccountManag" - the firmware template truncates them itself.
+
+export interface AdminAccount {
+  id: string;
+  username: string;
+  /** Raw account fields, preserved verbatim on write. */
+  fields: Fields;
+  /** The XML marked Password/NewPassword as getEncode-protected. */
+  passwordEncoded: boolean;
+}
+
+/**
+ * Web accounts from devauth_accountmgr_lua.lua. The object tag around
+ * the instances is not part of the capture, so accounts are picked out
+ * by shape: an instance carrying both _InstID and Username.
+ */
+export function parseAdminAccounts(body: string): AdminAccount[] {
+  const encoded = encodedFields(body);
+  const passwordEncoded = encoded.has("Password") || encoded.has("NewPassword");
+  const accounts = new Map<string, AdminAccount>();
+  for (const instance of body.matchAll(/<Instance>([\s\S]*?)<\/Instance>/g)) {
+    const fields: Fields = {};
+    const pairs = [
+      ...instance[1].matchAll(/<ParaName>([\s\S]*?)<\/ParaName>\s*<ParaValue>([\s\S]*?)<\/ParaValue>/g),
+    ];
+    for (const [, name, value] of pairs) fields[decodeXmlText(name)] = decodeXmlText(value);
+    const id = fields._InstID?.trim();
+    const username = fields.Username?.trim();
+    if (!id || !username || accounts.has(id)) continue;
+    accounts.set(id, { id, username, fields, passwordEncoded });
+  }
+  return [...accounts.values()];
+}
+
+/** Admin password Apply, field for field as the F679L page sends it. */
+export function buildAdminPasswordFields(
+  account: AdminAccount,
+  current: string,
+  next: string,
+  encodeValue?: string,
+): FormField[] {
+  const f = account.fields;
+  const fields: FormField[] = [
+    ["IF_ACTION", "Apply"],
+    ["_InstID", account.id],
+    ["Right", f.Right || "2"],
+    ["Enable", f.Enable || "1"],
+    ["Username", account.username],
+    ["Password", current],
+    ["NewPassword", next],
+    ["Keyword", f.Keyword ?? ""],
+    ["Btn_cancel_AccountManag", ""],
+    ["Btn_apply_AccountManag", ""],
+  ];
+  if (encodeValue) fields.push(["encode", encodeValue]);
+  return fields;
+}
+
+/**
+ * The strong-password rules the F679L account page itself states:
+ * at least 8 characters, digits + alphabet + special symbols, and no
+ * context relationship with the username (same or inverse). Returns
+ * the reason a candidate fails, or undefined when it passes.
+ */
+export function adminPasswordProblem(next: string, username: string): string | undefined {
+  if (next.length < 8) return "The new router password must be at least 8 characters.";
+  if (!/[0-9]/.test(next) || !/[A-Za-z]/.test(next) || !/[^A-Za-z0-9]/.test(next)) {
+    return "The new router password must mix digits, letters and a special symbol.";
+  }
+  const lower = next.toLowerCase();
+  const user = username.toLowerCase();
+  if (lower === user || lower === [...user].reverse().join("")) {
+    return "The new router password can't be the username or its reverse.";
+  }
+  return undefined;
+}
