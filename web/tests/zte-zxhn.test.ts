@@ -5,6 +5,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { constants, generateKeyPairSync, privateDecrypt } from "node:crypto";
 import {
+  adminPasswordProblem,
+  buildAdminPasswordFields,
   buildGuestWifiFields,
   buildParentControlFields,
   buildPolicyFields,
@@ -21,6 +23,7 @@ import {
   integrityCheckHeader,
   mainSsidPolicies,
   maskDays,
+  parseAdminAccounts,
   parseDevices,
   parseGuestWifi,
   parseMacFilterPolicies,
@@ -491,4 +494,44 @@ test("PON optical telemetry parses, empty answers stay undefined", () => {
     status: "O5 Operation",
   });
   assert.equal(parsePonOptical(`<ajax_response_xml_root>${ok}</ajax_response_xml_root>`), undefined);
+});
+
+const ACCOUNT_CONF = `<ajax_response_xml_root>${ok}
+<OBJ_DEVAUTH_ID>
+<Instance><ParaName>_InstID</ParaName><ParaValue>IGD.AU1</ParaValue><ParaName>Enable</ParaName><ParaValue>1</ParaValue><ParaName>Username</ParaName><ParaValue>admin</ParaValue><ParaName>Right</ParaName><ParaValue>1</ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>IGD.AU2</ParaValue><ParaName>Enable</ParaName><ParaValue>1</ParaValue><ParaName>Username</ParaName><ParaValue>unifiber</ParaValue><ParaName>Right</ParaName><ParaValue>2</ParaValue><ParaName>Keyword</ParaName><ParaValue></ParaValue></Instance>
+<Instance><ParaName>_InstID</ParaName><ParaValue>IGD.IDLE</ParaValue><ParaName>IdleTimeout</ParaName><ParaValue>300</ParaValue></Instance>
+</OBJ_DEVAUTH_ID>
+<encode>Password,NewPassword</encode>
+</ajax_response_xml_root>`;
+
+test("admin accounts parse by shape and the Apply matches the F679L capture", () => {
+  const accounts = parseAdminAccounts(ACCOUNT_CONF);
+  assert.deepEqual(
+    accounts.map((a) => [a.id, a.username, a.passwordEncoded]),
+    [
+      ["IGD.AU1", "admin", true],
+      ["IGD.AU2", "unifiber", true],
+    ],
+  );
+  // The idle-timeout instance carries no Username and is not an account.
+  const unifiber = accounts[1];
+  assert.equal(
+    encodeFormBody(
+      buildAdminPasswordFields(unifiber, "T9Y2YTLXcN1+zu2+ZZjp5Q==", "Ab3dEf6hIjKlMnOpQrStUv==", "ZW5jb2RlZA=="),
+    ),
+    "IF_ACTION=Apply&_InstID=IGD.AU2&Right=2&Enable=1&Username=unifiber" +
+      "&Password=T9Y2YTLXcN1%2Bzu2%2BZZjp5Q%3D%3D" +
+      "&NewPassword=Ab3dEf6hIjKlMnOpQrStUv%3D%3D&Keyword=" +
+      "&Btn_cancel_AccountManag=&Btn_apply_AccountManag=&encode=ZW5jb2RlZA%3D%3D",
+  );
+});
+
+test("admin password rules match the account page", () => {
+  assert.match(adminPasswordProblem("Ab1!", "unifiber") ?? "", /at least 8/);
+  assert.match(adminPasswordProblem("abcdefgh", "unifiber") ?? "", /mix digits/);
+  assert.match(adminPasswordProblem("abcd1234", "unifiber") ?? "", /mix digits/);
+  assert.match(adminPasswordProblem("Abc123!x", "Abc123!x") ?? "", /username/);
+  assert.match(adminPasswordProblem("x!321cbA", "Abc123!x") ?? "", /username/);
+  assert.equal(adminPasswordProblem("Temp-RouterDeck-2026!", "unifiber"), undefined);
 });

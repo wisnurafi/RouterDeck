@@ -15,6 +15,8 @@ import type {
 import { RouterError } from "../router/types";
 import { Mutex } from "../router/util";
 import {
+  adminPasswordProblem,
+  buildAdminPasswordFields,
   buildGuestWifiFields,
   buildParentControlFields,
   buildPolicyFields,
@@ -34,6 +36,7 @@ import {
   isPskBeacon,
   mainSsidPolicies,
   normalizeMac,
+  parseAdminAccounts,
   parseDevices,
   parseGuestWifi,
   parseMacFilterPolicies,
@@ -89,6 +92,7 @@ const VIEW = {
   wlanAdvanced: "wlanAdvanced",
   parentCtrl: "parentCtrl",
   ponOpticalInfo: "ponopticalinfo",
+  accountMgr: "accountMgr",
 } as const;
 
 const DATA = {
@@ -102,6 +106,7 @@ const DATA = {
   macFilterRule: "wlan_macfilterrule_lua.lua",
   parentCtrl: "firewall_parentctrl_lua.lua",
   opticalInfo: "optical_info_lua.lua",
+  accountMgr: "devauth_accountmgr_lua.lua",
 } as const;
 
 interface LoginEntry {
@@ -128,7 +133,7 @@ class ZteZxhnDriver implements RouterDriver {
     wifi: true,
     siteBlocking: false,
     scheduledBlocking: true,
-    adminPassword: false,
+    adminPassword: true,
     reboot: false,
     fiber: true,
     advanced: false,
@@ -140,6 +145,8 @@ class ZteZxhnDriver implements RouterDriver {
   private setEncode?: boolean;
   private rsaPem?: string;
   private fiberCache?: { at: number; value: Overview["fiber"] };
+  /** Account signed in with, so writes target that account's instance. */
+  private username?: string;
 
   constructor(private ctx: DriverContext) {}
 
@@ -349,6 +356,7 @@ class ZteZxhnDriver implements RouterDriver {
       }
       this.checkLoginEntry(entry, true);
       this.sessionToken = entry.sess_token?.trim() || bootToken;
+      this.username = username.trim();
 
       // Best effort: the shell page carries the rotating session tokens,
       // including the temporary one that encoded Wi-Fi fields are keyed with.
@@ -373,6 +381,7 @@ class ZteZxhnDriver implements RouterDriver {
         this.setEncode = undefined;
         this.rsaPem = undefined;
         this.fiberCache = undefined;
+        this.username = undefined;
         await this.ctx.transport.resetSession?.(this.ctx.baseUrl).catch(() => undefined);
       }
     });
@@ -742,16 +751,13 @@ class ZteZxhnDriver implements RouterDriver {
   }
 
   /**
-   * setEncode firmware wants the passphrase AES-encrypted under a one-off
-   * key seed that travels RSA-wrapped in the encode field. The XML
-   * marking KeyPassphrase encoded proves the paired getEncode; only an
-   * explicit commConf "setEncode": false opts out.
+   * setEncode firmware wants secret fields AES-encrypted under a one-off
+   * key seed that travels RSA-wrapped in the encode field. One seed
+   * covers every field of a single Apply, as the router's own pages do.
    */
-  private async encodePassphrase(
-    config: WifiSsidConfig,
-    password: string,
-  ): Promise<{ passphrase: string; encodeValue?: string }> {
-    if (!config.passwordEncoded || this.setEncode === false) return { passphrase: password };
+  private async encodeSecrets(
+    values: string[],
+  ): Promise<{ values: string[]; encodeValue: string }> {
     if (!this.rsaPem) {
       const shell = await this.request(`${this.ctx.baseUrl}/`);
       if (probeModel(shell)) {
@@ -761,9 +767,22 @@ class ZteZxhnDriver implements RouterDriver {
     const cryptoKey = randomDigitString(16);
     const cryptoIv = randomDigitString(16);
     return {
-      passphrase: await encodeEncodedField(password, cryptoKey, cryptoIv),
+      values: await Promise.all(values.map((v) => encodeEncodedField(v, cryptoKey, cryptoIv))),
       encodeValue: rsaEncryptBase64(this.rsaPem ?? FALLBACK_RSA_PEM, `${cryptoKey}+${cryptoIv}`),
     };
+  }
+
+  /**
+   * The XML marking KeyPassphrase encoded proves the paired getEncode;
+   * only an explicit commConf "setEncode": false opts out.
+   */
+  private async encodePassphrase(
+    config: WifiSsidConfig,
+    password: string,
+  ): Promise<{ passphrase: string; encodeValue?: string }> {
+    if (!config.passwordEncoded || this.setEncode === false) return { passphrase: password };
+    const { values, encodeValue } = await this.encodeSecrets([password]);
+    return { passphrase: values[0], encodeValue };
   }
 
   // ---------------------------------------------------------------- guest Wi-Fi
@@ -972,8 +991,44 @@ class ZteZxhnDriver implements RouterDriver {
     return this.unsupported("Blocking websites");
   }
 
-  changeAdminPassword(): Promise<void> {
-    return this.unsupported("Changing the router password");
+  changeAdminPassword(current: string, next: string): Promise<void> {
+    if (!current) {
+      return Promise.reject(new RouterError("Enter your current router password.", "validation"));
+    }
+    return this.lock.run(async () => {
+      const body = await this.step("reading the router accounts", () =>
+        this.menuData(VIEW.accountMgr, DATA.accountMgr),
+      );
+      const accounts = parseAdminAccounts(body);
+      const account =
+        accounts.find((a) => a.username === this.username) ??
+        (accounts.length === 1 ? accounts[0] : undefined);
+      if (!account) {
+        throw new RouterError(
+          "Changing the router password isn't available for this account in RouterDeck yet. Use the router's own page.",
+          "unsupported",
+        );
+      }
+      // The account page states its strong-password rules; check them
+      // here so a weak candidate fails with the reason, not a bare FAIL.
+      const problem = adminPasswordProblem(next, account.username);
+      if (problem) throw new RouterError(problem, "validation");
+
+      // Captured F679L shape: both passwords setEncode-encrypted under
+      // one seed. Plaintext only when the firmware says so explicitly.
+      let values = [current, next];
+      let encodeValue: string | undefined;
+      if (this.setEncode !== false && (account.passwordEncoded || this.setEncode === true)) {
+        ({ values, encodeValue } = await this.encodeSecrets(values));
+      }
+      await this.step("changing the router password", () =>
+        this.postMenuData(
+          VIEW.accountMgr,
+          DATA.accountMgr,
+          buildAdminPasswordFields(account, values[0], values[1], encodeValue),
+        ),
+      );
+    });
   }
 
   reboot(): Promise<void> {
