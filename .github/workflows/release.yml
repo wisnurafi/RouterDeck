@@ -71,6 +71,26 @@ jobs:
           export CSC_IDENTITY_AUTO_DISCOVERY=false
           npm run prepare-web
           npx electron-builder ${{ matrix.target }} --publish never
+      # One Mac runner builds everything macOS: the desktop installers
+      # above plus both Connect binaries. Asking for three Mac runners
+      # at once starves in the free-tier queue and gets cancelled.
+      - name: Build RouterDeck Connect (macOS, both architectures)
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          bash connector/build-app.sh RouterDeck-Connect-macOS-AppleSilicon
+          bash connector/build-app.sh RouterDeck-Connect-macOS-Intel x64
+          cd connector/dist
+          zip -9 ../../RouterDeck-Connect-macOS-AppleSilicon.zip RouterDeck-Connect-macOS-AppleSilicon
+          zip -9 ../../RouterDeck-Connect-macOS-Intel.zip RouterDeck-Connect-macOS-Intel
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'macos-latest'
+        with:
+          name: RouterDeck-Connect-macOS
+          path: |
+            RouterDeck-Connect-macOS-AppleSilicon.zip
+            RouterDeck-Connect-macOS-Intel.zip
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.os }}
@@ -89,10 +109,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            name: RouterDeck-Connect-macOS-AppleSilicon
-          - os: macos-15-intel
-            name: RouterDeck-Connect-macOS-Intel
           - os: windows-latest
             name: RouterDeck-Connect-Windows
           - os: ubuntu-latest
