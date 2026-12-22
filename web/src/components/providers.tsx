@@ -58,7 +58,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-dvh items-center justify-center p-6 text-center">
         <p className="max-w-sm text-[15px]">
           RouterDeck can&apos;t run inside another website.{" "}
-          <a href="https://router.pramitha.lk" target="_top" className="font-semibold underline">
+          <a href="https://router.wisnurafi.my.id" target="_top" className="font-semibold underline">
             Open RouterDeck
           </a>
         </p>

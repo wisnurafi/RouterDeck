@@ -2,7 +2,7 @@
  * Download links for the one-click helpers.
  * Connect apps are built by .github/workflows/release.yml.
  */
-const RELEASES = "https://github.com/PramithaMJ/RouterDeck/releases/latest/download";
+const RELEASES = "https://github.com/wisnurafi/RouterDeck/releases/latest/download";
 
 export const CONNECT_APPS = {
   windows: { label: "Windows", file: `${RELEASES}/RouterDeck-Connect-Windows.exe` },
@@ -26,10 +26,10 @@ export const DESKTOP_APPS: Record<ConnectApp, { label: string; file: string; kin
   },
 };
 
-export const RELEASES_PAGE = "https://github.com/PramithaMJ/RouterDeck/releases/latest";
+export const RELEASES_PAGE = "https://github.com/wisnurafi/RouterDeck/releases/latest";
 
-/** Chrome Web Store listing (NEXT_PUBLIC_CHROME_STORE_URL overrides it, e.g. for a fork). */
-export const CHROME_STORE_URL = process.env.NEXT_PUBLIC_CHROME_STORE_URL || "https://chromewebstore.google.com/detail/routerdeck/egfnlpdojhpdhakgcifhiadchbanddjj";
+/** Chrome Web Store listing for this fork, once published (manual install until then). */
+export const CHROME_STORE_URL = process.env.NEXT_PUBLIC_CHROME_STORE_URL || "";
 
 export async function detectPlatform(): Promise<ConnectApp> {
   if (typeof navigator === "undefined") return "windows";

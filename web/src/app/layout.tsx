@@ -11,8 +11,8 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   alternates: { canonical: "/" },
   keywords: ["router", "SLT router", "SLT fiber", "Dialog 4G router", "Mobitel", "Hutch", "Starlink", "Wi-Fi password", "block device", "speed test", "Sri Lanka"],
-  authors: [{ name: "Pramitha Jayasooriya", url: "https://pramitha.lk" }],
-  creator: "Pramitha Jayasooriya",
+  authors: [{ name: "Pramitha Jayasooriya", url: "https://pramitha.lk" }, { name: "Wisnu Rafi Hidayaturrahman", url: "https://github.com/wisnurafi" }],
+  creator: "Pramitha Jayasooriya, Wisnu Rafi Hidayaturrahman",
   openGraph: {
     type: "website",
     url: SITE_URL,

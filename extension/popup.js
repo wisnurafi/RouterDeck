@@ -1,4 +1,4 @@
-const APP = "https://router.pramitha.lk/";
+const APP = "https://router.wisnurafi.my.id/";
 document.getElementById("ver").textContent = "Version " + chrome.runtime.getManifest().version;
 document.getElementById("open").addEventListener("click", async () => {
   await chrome.tabs.create({ url: APP });

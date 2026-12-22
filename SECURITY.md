@@ -6,7 +6,7 @@ RouterDeck talks to the router that runs your home network, so we take security 
 
 | Component | Supported |
 | --- | --- |
-| Website (`router.pramitha.lk`, `main` branch) | ✅ latest |
+| Website (`router.wisnurafi.my.id`, `main` branch) | ✅ latest |
 | RouterDeck Connect extension | ✅ latest release |
 | Local connector | ✅ latest release |
 | Desktop app (Windows / macOS / Linux) | ✅ latest release |
@@ -16,7 +16,7 @@ RouterDeck talks to the router that runs your home network, so we take security 
 **Please do not open a public issue for security problems.**
 
 Report privately through GitHub: **Security → Report a vulnerability** on this repository
-(<https://github.com/PramithaMJ/RouterDeck/security/advisories/new>).
+(<https://github.com/wisnurafi/RouterDeck/security/advisories/new>).
 
 Include what you found, how to reproduce it, and the impact you expect. You can expect:
 

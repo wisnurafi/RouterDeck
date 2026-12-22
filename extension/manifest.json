@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "RouterDeck",
   "version": "1.0.0",
-  "description": "Manage the router in your home from router.pramitha.lk: devices, Wi-Fi and settings. Home network only.",
+  "description": "Manage the router in your home from router.wisnurafi.my.id: devices, Wi-Fi and settings. Home network only.",
   "minimum_chrome_version": "110",
   "background": {
     "service_worker": "background.js"
@@ -12,7 +12,7 @@
       "matches": [
         "http://localhost/*",
         "http://127.0.0.1/*",
-        "https://router.pramitha.lk/*"
+        "https://router.wisnurafi.my.id/*"
       ],
       "js": [
         "content.js"
@@ -35,7 +35,7 @@
       "32": "icons/icon-32.png"
     }
   },
-  "homepage_url": "https://router.pramitha.lk",
+  "homepage_url": "https://router.wisnurafi.my.id",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",

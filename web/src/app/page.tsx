@@ -40,7 +40,7 @@ const FAQ = [
   ],
   [
     "Is there an app for Windows, Mac or Linux?",
-    "Yes, free. Download it from the Desktop app section above or router.pramitha.lk/download. It connects to your router by itself, keeps your login in the system keychain, ends guest passes on time from the menu bar or system tray, can share itself to phones with a QR code, and updates itself.",
+    "Yes, free. Download it from the Desktop app section above or router.wisnurafi.my.id/download. It connects to your router by itself, keeps your login in the system keychain, ends guest passes on time from the menu bar or system tray, can share itself to phones with a QR code, and updates itself.",
   ],
   [
     "Does it work on my phone?",
@@ -68,7 +68,7 @@ export default function Home() {
           <a href="#faq" className="hidden rounded-lg px-3 py-2 text-muted transition hover:text-[var(--text)] sm:inline-flex">
             FAQ
           </a>
-          <a href="https://github.com/PramithaMJ/RouterDeck" target="_blank" rel="noopener" className="hidden rounded-lg px-3 py-2 text-muted transition hover:text-[var(--text)] sm:inline-flex">
+          <a href="https://github.com/wisnurafi/RouterDeck" target="_blank" rel="noopener" className="hidden rounded-lg px-3 py-2 text-muted transition hover:text-[var(--text)] sm:inline-flex">
             GitHub
           </a>
           <ThemeToggle />
@@ -200,7 +200,7 @@ export default function Home() {
               ))}
             </ul>
             <a
-              href="https://github.com/PramithaMJ/RouterDeck/issues/new?template=router_support.yml"
+              href="https://github.com/wisnurafi/RouterDeck/issues/new?template=router_support.yml"
               target="_blank"
               rel="noopener"
               className="mt-5 inline-flex items-center gap-1.5 text-[13.5px] font-medium underline decoration-[var(--border)] underline-offset-4 hover:decoration-[var(--text)]"
@@ -239,7 +239,7 @@ export default function Home() {
             <a href="#connect" className="inline-flex h-11 items-center rounded-lg border border-white/20 px-5 text-[14.5px] font-medium transition hover:bg-white/10 dark:border-black/20 dark:hover:bg-black/5">
               Use in the browser
             </a>
-            <a href="https://github.com/PramithaMJ/RouterDeck" target="_blank" rel="noopener" className="inline-flex h-11 items-center gap-1.5 rounded-lg border border-white/20 px-5 text-[14.5px] font-medium transition hover:bg-white/10 dark:border-black/20 dark:hover:bg-black/5">
+            <a href="https://github.com/wisnurafi/RouterDeck" target="_blank" rel="noopener" className="inline-flex h-11 items-center gap-1.5 rounded-lg border border-white/20 px-5 text-[14.5px] font-medium transition hover:bg-white/10 dark:border-black/20 dark:hover:bg-black/5">
               View source <ArrowUpRight className="size-4" />
             </a>
           </div>

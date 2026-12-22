@@ -61,9 +61,12 @@ function RouterChip() {
 
 export function BuiltBy({ className }: { className?: string }) {
   return (
-    <a href="https://pramitha.lk" target="_blank" rel="noopener" className={cn("text-[12px] text-muted transition hover:text-[var(--text)]", className)}>
-      Built by <span className="font-semibold text-[var(--text)]">Pramitha</span>
-    </a>
+    <span className={cn("text-[12px] text-muted", className)}>
+      Built by{" "}
+      <a href="https://pramitha.lk" target="_blank" rel="noopener" className="font-semibold text-[var(--text)] transition hover:underline">Pramitha</a>
+      {" · ZTE ZXHN fork by "}
+      <a href="https://github.com/wisnurafi" target="_blank" rel="noopener" className="font-semibold text-[var(--text)] transition hover:underline">Wisnu</a>
+    </span>
   );
 }
 

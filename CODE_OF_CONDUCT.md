@@ -6,5 +6,5 @@ In short: be kind, be respectful, assume good intent, and help newcomers. Harass
 discrimination and personal attacks are not tolerated.
 
 Report unacceptable behaviour privately to the maintainer via
-[GitHub](https://github.com/PramithaMJ) or <https://pramitha.lk>. Reports are handled
+[GitHub](https://github.com/wisnurafi). Reports are handled
 confidentially.
