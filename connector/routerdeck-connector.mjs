@@ -31,7 +31,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
 
-const VERSION = "0.4.0";
+const VERSION = "0.5.0";
 
 // ------------------------------------------------------------------ options
 const args = process.argv.slice(2);
