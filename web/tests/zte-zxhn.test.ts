@@ -10,6 +10,7 @@ import {
   buildGuestWifiFields,
   buildParentControlFields,
   buildPolicyFields,
+  buildRebootFields,
   buildRuleDeleteFields,
   buildRuleSaveFields,
   buildWifiRadioFields,
@@ -534,4 +535,8 @@ test("admin password rules match the account page", () => {
   assert.match(adminPasswordProblem("Abc123!x", "Abc123!x") ?? "", /username/);
   assert.match(adminPasswordProblem("x!321cbA", "Abc123!x") ?? "", /username/);
   assert.equal(adminPasswordProblem("Temp-RouterDeck-2026!", "unifiber"), undefined);
+});
+
+test("reboot POST matches the F679L capture", () => {
+  assert.equal(encodeFormBody(buildRebootFields()), "IF_ACTION=Restart&Btn_restart=");
 });

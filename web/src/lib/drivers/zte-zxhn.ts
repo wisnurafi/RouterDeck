@@ -20,6 +20,7 @@ import {
   buildGuestWifiFields,
   buildParentControlFields,
   buildPolicyFields,
+  buildRebootFields,
   buildRuleDeleteFields,
   buildRuleSaveFields,
   buildWifiRadioFields,
@@ -93,6 +94,7 @@ const VIEW = {
   parentCtrl: "parentCtrl",
   ponOpticalInfo: "ponopticalinfo",
   accountMgr: "accountMgr",
+  rebootAndReset: "rebootAndReset",
 } as const;
 
 const DATA = {
@@ -107,6 +109,7 @@ const DATA = {
   parentCtrl: "firewall_parentctrl_lua.lua",
   opticalInfo: "optical_info_lua.lua",
   accountMgr: "devauth_accountmgr_lua.lua",
+  restartMgr: "devmgr_restartmgr_lua.lua",
 } as const;
 
 interface LoginEntry {
@@ -134,7 +137,7 @@ class ZteZxhnDriver implements RouterDriver {
     siteBlocking: false,
     scheduledBlocking: true,
     adminPassword: true,
-    reboot: false,
+    reboot: true,
     fiber: true,
     advanced: false,
   };
@@ -1032,7 +1035,18 @@ class ZteZxhnDriver implements RouterDriver {
   }
 
   reboot(): Promise<void> {
-    return this.unsupported("Restarting the router");
+    return this.lock.run(async () => {
+      // The F679L answers SUCC before it goes down, so a refusal still
+      // surfaces with the firmware's reason instead of a dropped socket.
+      await this.step("restarting the router", () =>
+        this.postMenuData(VIEW.rebootAndReset, DATA.restartMgr, buildRebootFields()),
+      );
+      // The reboot kills the session; don't keep posting its token.
+      this.sessionToken = undefined;
+      this.tmpToken = undefined;
+      this.username = undefined;
+      this.fiberCache = undefined;
+    });
   }
 }
 
