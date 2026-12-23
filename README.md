@@ -57,7 +57,7 @@ A router's admin page only answers **inside your home network**. No cloud server
 **static website + a tiny bridge on your own computer**:
 
 ```
- RouterDeck website (static, Cloudflare Pages)
+ RouterDeck website (static, on Vercel)
         │ postMessage            │ postMessage (window.opener)     │ http://127.0.0.1 + pairing code
         ▼                        ▼                                 ▼
  Browser extension      or   Router tab bookmark (no install) or   RouterDeck Connect app
