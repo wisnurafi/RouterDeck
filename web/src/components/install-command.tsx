@@ -3,6 +3,7 @@
 import { Terminal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
+import { MAC_AVAILABLE } from "@/lib/downloads";
 import { SITE_URL } from "@/lib/site";
 import { CopyButton } from "./ui";
 
@@ -31,6 +32,7 @@ export function InstallCommand({ className }: { className?: string }) {
   const [os, setOs] = useState<Os>("windows");
   useEffect(() => setOs(detectOs()), []);
   const c = CMD[os];
+  const macSoon = os === "mac" && !MAC_AVAILABLE;
   return (
     <div className={cn("rounded-[14px] border border-subtle bg-[var(--bg)] p-4 sm:p-5", className)}>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -52,18 +54,26 @@ export function InstallCommand({ className }: { className?: string }) {
           ))}
         </div>
       </div>
-      <p className="mt-3 text-[12.5px] text-muted">{c.where}</p>
-      <div className="mt-1.5 flex items-center gap-2 rounded-lg bg-[var(--surface-2)] py-2 pl-3 pr-1.5">
-        <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-[12.5px]">{c.cmd}</code>
-        <CopyButton value={c.cmd} />
-      </div>
-      <p className="mt-2 text-[12px] leading-relaxed text-muted">
-        Downloads the latest release from GitHub, checks its checksum, installs it and opens it.{" "}
-        <a href={`/install.${os === "windows" ? "ps1" : "sh"}`} target="_blank" className="underline underline-offset-2 hover:text-[var(--text)]">
-          Read the script
-        </a>
-        .
-      </p>
+      {macSoon ? (
+        <p className="mt-3 text-[13px] leading-relaxed text-muted">
+          The macOS app is coming soon. RouterDeck already works in your browser, and the Windows and Linux apps are ready.
+        </p>
+      ) : (
+        <>
+          <p className="mt-3 text-[12.5px] text-muted">{c.where}</p>
+          <div className="mt-1.5 flex items-center gap-2 rounded-lg bg-[var(--surface-2)] py-2 pl-3 pr-1.5">
+            <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-[12.5px]">{c.cmd}</code>
+            <CopyButton value={c.cmd} />
+          </div>
+          <p className="mt-2 text-[12px] leading-relaxed text-muted">
+            Downloads the latest release from GitHub, checks its checksum, installs it and opens it.{" "}
+            <a href={`/install.${os === "windows" ? "ps1" : "sh"}`} target="_blank" className="underline underline-offset-2 hover:text-[var(--text)]">
+              Read the script
+            </a>
+            .
+          </p>
+        </>
+      )}
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { ArrowRight, Check, Download, Laptop, Minus, Monitor, SquareTerminal } f
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/cn";
-import { DESKTOP_APPS, detectPlatform, RELEASES_PAGE, type ConnectApp } from "@/lib/downloads";
+import { DESKTOP_APPS, detectPlatform, isComingSoon, MAC_AVAILABLE, RELEASES_PAGE, type ConnectApp } from "@/lib/downloads";
 import { InstallCommand } from "./install-command";
 
 export const DESKTOP_VERSION = process.env.NEXT_PUBLIC_DESKTOP_VERSION || "";
@@ -25,6 +25,7 @@ export function HeroDownload() {
   const [phone, setPhone] = useState(false);
   useEffect(() => setPhone(isPhone()), []);
   const app = DESKTOP_APPS[platform ?? "windows"];
+  const macSoon = platform !== null && isComingSoon(platform);
   return (
     <div className="mt-8">
       <div className="flex flex-wrap items-center gap-3">
@@ -32,6 +33,10 @@ export function HeroDownload() {
           <Link href="/download/" className="bg-ink inline-flex h-12 items-center gap-2 rounded-lg px-5 text-[15px] font-medium">
             <Download className="size-[18px]" /> Desktop app for Windows, Mac &amp; Linux
           </Link>
+        ) : macSoon ? (
+          <span aria-disabled="true" className="inline-flex h-12 items-center gap-2 rounded-lg border border-subtle px-5 text-[15px] font-medium text-muted">
+            Mac app coming soon
+          </span>
         ) : (
           <a href={app.file} className={cn("bg-ink inline-flex h-12 items-center gap-2 rounded-lg px-5 text-[15px] font-medium transition", !platform && "invisible")}>
             <Download className="size-[18px]" /> Download for {app.label}
@@ -44,7 +49,7 @@ export function HeroDownload() {
       <p className="mt-3 text-[13px] text-muted">
         Free desktop app for{" "}
         <a href="#desktop-app" className="text-[var(--text)] underline decoration-[var(--border)] underline-offset-4 hover:decoration-[var(--text)]">
-          Windows, macOS and Linux
+          {MAC_AVAILABLE ? "Windows, macOS and Linux" : "Windows and Linux, macOS coming soon"}
         </a>
         {DESKTOP_VERSION && <span className="font-mono text-[12px]"> · v{DESKTOP_VERSION}</span>}. Or no install at all, right in your browser.
       </p>
@@ -63,7 +68,7 @@ const COMPARE: [string, boolean, boolean][] = [
   ["Runs in the menu bar / system tray, starts with your computer", true, false],
 ];
 
-type Card = { key: string; name: string; icon: typeof Monitor; req: string; links: { label: string; file: string; primary?: boolean }[] };
+type Card = { key: string; name: string; icon: typeof Monitor; req: string; comingSoon?: boolean; links: { label: string; file: string; primary?: boolean }[] };
 
 const CARDS: Card[] = [
   {
@@ -78,6 +83,7 @@ const CARDS: Card[] = [
     name: "macOS",
     icon: Laptop,
     req: "macOS 12 or newer",
+    comingSoon: !MAC_AVAILABLE,
     links: [
       { label: "Apple Silicon (M1 and newer)", file: DESKTOP_APPS.macArm.file, primary: true },
       { label: "Intel Mac", file: DESKTOP_APPS.macIntel.file },
@@ -135,18 +141,24 @@ export function DesktopAppSection() {
                   <p className="mt-4 text-[16px] font-semibold tracking-[-0.01em]">{c.name}</p>
                   <p className="text-[12.5px] text-muted">{c.req}</p>
                   <div className="mt-5 flex flex-1 flex-col justify-end gap-2">
-                    {c.links.map((l) => (
-                      <a
-                        key={l.file}
-                        href={l.file}
-                        className={cn(
-                          "inline-flex min-h-10 items-center gap-2 rounded-lg px-3 py-2 text-[13px] font-medium leading-tight transition",
-                          l.primary ? "bg-ink" : "border border-subtle hover:border-[var(--text)]",
-                        )}
-                      >
-                        <Download className="size-3.5 shrink-0" /> {l.label}
-                      </a>
-                    ))}
+                    {c.comingSoon ? (
+                      <span aria-disabled="true" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-subtle px-3 py-2 text-[13px] font-medium leading-tight text-muted">
+                        Coming soon
+                      </span>
+                    ) : (
+                      c.links.map((l) => (
+                        <a
+                          key={l.file}
+                          href={l.file}
+                          className={cn(
+                            "inline-flex min-h-10 items-center gap-2 rounded-lg px-3 py-2 text-[13px] font-medium leading-tight transition",
+                            l.primary ? "bg-ink" : "border border-subtle hover:border-[var(--text)]",
+                          )}
+                        >
+                          <Download className="size-3.5 shrink-0" /> {l.label}
+                        </a>
+                      ))
+                    )}
                   </div>
                 </div>
               ))}

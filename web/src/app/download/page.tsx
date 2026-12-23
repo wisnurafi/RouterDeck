@@ -5,12 +5,14 @@ import { BuiltByFooter } from "@/components/built-by";
 import { DownloadPicker } from "@/components/download-picker";
 import { InstallCommand } from "@/components/install-command";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { CHROME_STORE_URL } from "@/lib/downloads";
+import { CHROME_STORE_URL, MAC_AVAILABLE } from "@/lib/downloads";
 
 export const metadata: Metadata = {
   alternates: { canonical: "/download/" },
   title: "Download the desktop app",
-  description: "RouterDeck for Windows, macOS and Linux. Talks to your router directly, keeps running in the background so guest Wi-Fi passes end on time, and can share itself with your phones.",
+  description: MAC_AVAILABLE
+    ? "RouterDeck for Windows, macOS and Linux. Talks to your router directly, keeps running in the background so guest Wi-Fi passes end on time, and can share itself with your phones."
+    : "RouterDeck for Windows and Linux, macOS coming soon. Talks to your router directly, keeps running in the background so guest Wi-Fi passes end on time, and can share itself with your phones.",
 };
 
 const WHY: [string, string][] = [
@@ -33,7 +35,7 @@ export default function DownloadPage() {
         </div>
       </header>
       <main className="mx-auto max-w-4xl px-4 pb-20 pt-6 sm:px-6">
-        <p className="label-caps">Desktop app · Windows · macOS · Linux</p>
+        <p className="label-caps">Desktop app · Windows · Linux{MAC_AVAILABLE ? " · macOS" : " · macOS coming soon"}</p>
         <h1 className="mt-3 max-w-2xl text-[2.4rem] font-semibold leading-[1.08] tracking-[-0.035em] sm:text-[2.8rem]">RouterDeck, installed on your computer.</h1>
         <p className="mt-4 max-w-xl text-[16px] leading-relaxed text-muted">The same RouterDeck as the website, as a proper app. It updates itself from GitHub releases and never sends anything outside your home network.</p>
 
