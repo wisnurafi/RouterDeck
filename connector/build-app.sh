@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds "RouterDeck Connect": a double-clickable, single-file app (Node SEA)
 # for the current OS. Used by .github/workflows/release.yml and locally.
-#   ./build-app.sh <output-name> [x64]
-# On Apple Silicon, pass x64 to cross-build the Intel binary from the
-# official x64 Node build, so one Mac runner can produce both.
+#   ./build-app.sh <output-name> [arm64|x64]
+# Pass the other architecture to cross-build from the official Node
+# build for that architecture, so one Mac runner can produce both.
 set -euo pipefail
 cd "$(dirname "$0")"
 OUT="${1:-RouterDeck-Connect}"
@@ -16,10 +16,11 @@ JSON
 node --experimental-sea-config dist/sea-config.json
 case "$(uname -s)" in
   Darwin)
-    if [ "$ARCH" = "x64" ] && [ "$(uname -m)" = "arm64" ]; then
+    HOST_ARCH="$(uname -m)"; [ "$HOST_ARCH" = "x86_64" ] && HOST_ARCH="x64"
+    if [ -n "$ARCH" ] && [ "$ARCH" != "$HOST_ARCH" ]; then
       NODE_VERSION="$(node -p process.version)"
-      curl -fsSL "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-darwin-x64.tar.gz" | tar -xz -C dist
-      cp "dist/node-$NODE_VERSION-darwin-x64/bin/node" "dist/$OUT"
+      curl -fsSL "https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-darwin-$ARCH.tar.gz" | tar -xz -C dist
+      cp "dist/node-$NODE_VERSION-darwin-$ARCH/bin/node" "dist/$OUT"
     else
       cp "$(node -p process.execPath)" "dist/$OUT"
     fi
