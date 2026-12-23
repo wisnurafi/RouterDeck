@@ -85,10 +85,12 @@ jobs:
           if-no-files-found: error
 
   # One Mac runner builds everything macOS: the desktop installers plus
-  # both Connect binaries. Asking for three Mac runners at once starves
-  # in the free-tier queue and gets cancelled.
+  # both Connect binaries. It runs on the Intel pool on purpose: the
+  # Apple Silicon (macos-latest) queue has starved jobs until GitHub
+  # cancels them, while the Intel pool stays healthy. Everything macOS
+  # here is cross-built for arm64 + x64 and verified below before upload.
   desktop-mac:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -127,11 +129,28 @@ jobs:
       - name: Build RouterDeck Connect (macOS, both architectures)
         shell: bash
         run: |
-          bash connector/build-app.sh RouterDeck-Connect-macOS-AppleSilicon
-          bash connector/build-app.sh RouterDeck-Connect-macOS-Intel x64
+          bash connector/build-app.sh RouterDeck-Connect-macOS-AppleSilicon arm64
+          bash connector/build-app.sh RouterDeck-Connect-macOS-Intel
           cd connector/dist
           zip -9 ../../RouterDeck-Connect-macOS-AppleSilicon.zip RouterDeck-Connect-macOS-AppleSilicon
           zip -9 ../../RouterDeck-Connect-macOS-Intel.zip RouterDeck-Connect-macOS-Intel
+      - name: Verify architectures and signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          check() { # file, expected arch
+            echo "== $1 (expect $2)"
+            file "$1"
+            lipo -archs "$1" | grep -qw "$2"
+            codesign --verify --strict "$1"
+          }
+          check connector/dist/RouterDeck-Connect-macOS-AppleSilicon arm64
+          check connector/dist/RouterDeck-Connect-macOS-Intel x86_64
+          check desktop/dist/mac-arm64/RouterDeck.app/Contents/MacOS/RouterDeck arm64
+          check desktop/dist/mac/RouterDeck.app/Contents/MacOS/RouterDeck x86_64
+          codesign --verify --deep --strict desktop/dist/mac-arm64/RouterDeck.app
+          codesign --verify --deep --strict desktop/dist/mac/RouterDeck.app
+          ls -la desktop/dist/*.dmg desktop/dist/latest-mac.yml
       - uses: actions/upload-artifact@v4
         with:
           name: RouterDeck-Connect-macOS
