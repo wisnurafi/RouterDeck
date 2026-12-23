@@ -7,7 +7,6 @@
     "build": "next build",
     "preview": "npx --yes serve@14 out",
     "typecheck": "tsc --noEmit",
-    "deploy": "npm run build && npx --yes wrangler@4 pages deploy out --project-name routerdeck",
     "prebuild": "node scripts/prepare-downloads.mjs",
     "predev": "node scripts/prepare-downloads.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.ts"
@@ -31,7 +30,6 @@
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
     "tailwindcss": "^4.3.5",
-    "typescript": "5.9",
-    "wrangler": "^4.167.0"
+    "typescript": "5.9"
   }
 }
