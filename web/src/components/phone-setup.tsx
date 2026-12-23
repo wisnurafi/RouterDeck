@@ -5,7 +5,7 @@ import QRCode from "qrcode";
 import { Apple, Laptop, RefreshCw, Smartphone } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CONNECTOR_DOWNLOAD } from "@/lib/site";
-import { CONNECT_APPS, detectPlatform, type ConnectApp } from "@/lib/downloads";
+import { CONNECT_APPS, detectPlatform, isComingSoon, type ConnectApp } from "@/lib/downloads";
 import { Download } from "lucide-react";
 import type { NetworkInfo } from "@/lib/transport/types";
 import { getConnectorToken, useSession } from "@/lib/session";
@@ -120,9 +120,15 @@ export function PhoneSetup({ compact }: { compact?: boolean }) {
           <Step n={1}>
             On a computer at home (Windows, Mac, Linux), get RouterDeck Connect and open it. It opens RouterDeck already paired.
             <div className="mt-2.5 flex flex-wrap items-center gap-2">
-              <a href={CONNECT_APPS[platform].file} className="bg-ink inline-flex h-10 items-center gap-2 rounded-lg px-4 text-[14px] font-medium">
-                <Download className="size-4" /> Download for {CONNECT_APPS[platform].label}
-              </a>
+              {isComingSoon(platform) ? (
+                <span aria-disabled="true" className="inline-flex h-10 items-center gap-2 rounded-lg border border-subtle px-4 text-[14px] font-medium text-muted">
+                  Mac app coming soon
+                </span>
+              ) : (
+                <a href={CONNECT_APPS[platform].file} className="bg-ink inline-flex h-10 items-center gap-2 rounded-lg px-4 text-[14px] font-medium">
+                  <Download className="size-4" /> Download for {CONNECT_APPS[platform].label}
+                </a>
+              )}
             </div>
             <details className="mt-2 text-[12.5px] text-muted">
               <summary className="cursor-pointer">Raspberry Pi / terminal</summary>

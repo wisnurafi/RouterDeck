@@ -13,6 +13,15 @@ export const CONNECT_APPS = {
 
 export type ConnectApp = keyof typeof CONNECT_APPS;
 
+/**
+ * The macOS builds join the release once a Mac runner is available again.
+ * Until then every mac download shows as coming soon instead of a dead
+ * link. Flip this one flag when the mac assets are on the release.
+ */
+export const MAC_AVAILABLE = false;
+
+export const isComingSoon = (app: ConnectApp) => !MAC_AVAILABLE && (app === "macArm" || app === "macIntel");
+
 /** The full RouterDeck desktop app (Electron), built by the same workflow. */
 export const DESKTOP_APPS: Record<ConnectApp, { label: string; file: string; kind: string; alt?: { label: string; file: string } }> = {
   windows: { label: "Windows", kind: "Installer · Windows 10 and 11", file: `${RELEASES}/RouterDeck-Windows-x64-Setup.exe` },

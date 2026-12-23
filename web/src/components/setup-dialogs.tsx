@@ -2,7 +2,7 @@
 
 import { Download, ExternalLink, Puzzle, RefreshCw, Terminal } from "lucide-react";
 import { useEffect, useState } from "react";
-import { CHROME_STORE_URL, CONNECT_APPS, detectPlatform, type ConnectApp } from "@/lib/downloads";
+import { CHROME_STORE_URL, CONNECT_APPS, detectPlatform, isComingSoon, type ConnectApp } from "@/lib/downloads";
 import { CONNECTOR_DOWNLOAD } from "@/lib/site";
 import { getConnectorToken, setConnectorToken, useSession } from "@/lib/session";
 import { ConnectorTransport } from "@/lib/transport/connector";
@@ -173,9 +173,18 @@ export function ConnectorSetupDialog({ open, onClose }: { open: boolean; onClose
       {mode === "app" ? (
         <ol className="space-y-5">
           <Step n={1}>
-            <a href={app.file} className="bg-ink inline-flex h-11 items-center gap-2 rounded-lg px-5 text-[14.5px] font-medium">
-              <Download className="size-4" /> Download for {app.label}
-            </a>
+            {isComingSoon(platform) ? (
+              <>
+                <span aria-disabled="true" className="inline-flex h-11 items-center gap-2 rounded-lg border border-subtle px-5 text-[14.5px] font-medium text-muted">
+                  Mac app coming soon
+                </span>
+                <p className="mt-2 text-[12.5px] text-muted">The Terminal tab above works on this Mac right now, same connector, no app.</p>
+              </>
+            ) : (
+              <a href={app.file} className="bg-ink inline-flex h-11 items-center gap-2 rounded-lg px-5 text-[14.5px] font-medium">
+                <Download className="size-4" /> Download for {app.label}
+              </a>
+            )}
             <p className="mt-2 text-[12.5px] text-muted">
               Other systems:{" "}
               {(Object.keys(CONNECT_APPS) as ConnectApp[])
@@ -183,9 +192,13 @@ export function ConnectorSetupDialog({ open, onClose }: { open: boolean; onClose
                 .map((k, i) => (
                   <span key={k}>
                     {i > 0 && " · "}
-                    <a href={CONNECT_APPS[k].file} className="underline underline-offset-2 hover:text-[var(--text)]">
-                      {CONNECT_APPS[k].label}
-                    </a>
+                    {isComingSoon(k) ? (
+                      <span>{CONNECT_APPS[k].label} (coming soon)</span>
+                    ) : (
+                      <a href={CONNECT_APPS[k].file} className="underline underline-offset-2 hover:text-[var(--text)]">
+                        {CONNECT_APPS[k].label}
+                      </a>
+                    )}
                   </span>
                 ))}
             </p>
